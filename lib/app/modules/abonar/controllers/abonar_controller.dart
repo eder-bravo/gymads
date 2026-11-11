@@ -8,6 +8,7 @@ import 'package:gymads/app/data/models/abono_prices_model.dart';
 import 'package:gymads/app/data/models/user_model.dart';
 import 'package:gymads/app/data/repositories/abono_prices_repository.dart';
 import 'package:gymads/app/data/repositories/codigo_abono_libre_repository.dart';
+import 'package:gymads/app/data/services/abono_pendiente.dart';
 import 'package:gymads/app/data/services/tenant_context_service.dart';
 import 'package:gymads/app/core/permissions/staff_role.dart';
 import 'package:gymads/app/data/repositories/user_repository.dart';
@@ -18,6 +19,7 @@ import 'dart:async';
 import 'package:gymads/app/data/services/cambios_en_vivo_service.dart';
 import 'package:gymads/app/data/services/captura_de_tarjeta.dart';
 import 'package:gymads/app/routes/app_pages.dart';
+import 'package:uuid/uuid.dart';
 
 import '../vigencia.dart';
 
@@ -87,19 +89,28 @@ class AbonarController extends GetxController
 
   /// Ya escribió el código para este cobro.
   final libreAutorizado = false.obs;
+  String? _pin;
 
   /// Comprueba el código del encargado y, si es correcto, pasa a abono
   /// libre para este cobro.
   Future<ResultadoAutorizacion> autorizarConCodigo(String pin) async {
-    final resultado = await codigoRepository.autorizar(pin.trim());
-    if (resultado == ResultadoAutorizacion.ok) autorizarLibre();
+    final clienteId = selectedClient.value?.id;
+    final codigo = pin.trim();
+    final resultado = await codigoRepository.autorizar(codigo);
+    if (resultado == ResultadoAutorizacion.ok &&
+        !isClosed &&
+        selectedClient.value?.id == clienteId) {
+      _pin = codigo;
+      codigoPendiente.value = false;
+      libreAutorizado.value = true;
+      setPrecioFijo(false);
+    }
     return resultado;
   }
 
-  /// Pasa a abono libre ya autorizado.
-  void autorizarLibre() {
-    libreAutorizado.value = true;
-    setPrecioFijo(false);
+  void _limpiarAutorizacion() {
+    _pin = null;
+    libreAutorizado.value = false;
   }
 
   // Buscador
@@ -116,6 +127,37 @@ class AbonarController extends GetxController
 
   // Cliente seleccionado
   final Rx<UserModel?> selectedClient = Rx<UserModel?>(null);
+  final _pendiente = Rxn<Map<String, dynamic>>();
+  final codigoPendiente = false.obs;
+  Worker? _alSeleccionar;
+
+  double? get montoPendiente {
+    final solicitud = _pendiente.value;
+    if (solicitud == null ||
+        solicitud['p_cliente'] != selectedClient.value?.id) {
+      return null;
+    }
+    return (solicitud['p_precio'] as num).toDouble() *
+            (solicitud['p_cantidad'] as int) +
+        (solicitud['p_inscripcion'] as num).toDouble();
+  }
+
+  Future<void> _leerPendiente(UserModel? cliente) async {
+    final id = cliente?.id;
+    if (id == _pendiente.value?['p_cliente']) return;
+    _pendiente.value = null;
+    codigoPendiente.value = false;
+    if (id == null) return;
+    try {
+      final pendiente = await AbonoPendiente.deSesionActual(id)?.leer();
+      if (!isClosed && !isLoading.value && selectedClient.value?.id == id) {
+        _pendiente.value = pendiente;
+      }
+    } catch (e) {
+      AppLogger.error(
+          'AbonarController', 'No se pudo leer el abono pendiente', e);
+    }
+  }
 
   // Cobro: cuánto tiempo (cantidad × periodo), cuánto y cómo paga.
   final durationType = 'Meses'.obs; // Meses, Semanas, Días o Años
@@ -253,6 +295,8 @@ class AbonarController extends GetxController
     if (Get.arguments != null && Get.arguments['cliente'] != null) {
       selectedClient.value = Get.arguments['cliente'];
     }
+    _alSeleccionar = ever(selectedClient, _leerPendiente);
+    unawaited(_leerPendiente(selectedClient.value));
     alTerminar = alTerminarDesde(Get.arguments);
 
     // Pasar la tarjeta de un cliente abre su cobro.
@@ -332,7 +376,7 @@ class AbonarController extends GetxController
     // Sin el código del encargado no se pasa a libre (la vista lo pide).
     if (!fijo && necesitaCodigoParaLibre && !libreAutorizado.value) return;
     // De vuelta a costo fijo: el próximo abono libre lo vuelve a pedir.
-    if (fijo) libreAutorizado.value = false;
+    if (fijo) _limpiarAutorizacion();
     isPrecioFijo.value = fijo;
     if (fijo && durationValue.value <= 0) durationValue.value = 1;
     if (!fijo) cantidadLibreController.text = '${durationValue.value}';
@@ -351,6 +395,8 @@ class AbonarController extends GetxController
 
   @override
   void onClose() {
+    _alSeleccionar?.dispose();
+    _pin = null;
     _soltarTarjeta?.call();
     searchController.dispose();
     cantidadLibreController.dispose();
@@ -460,14 +506,14 @@ class AbonarController extends GetxController
   /// Otro cliente: la autorización del abono libre era para el anterior.
   void _volverAFijoSinAutorizacion() {
     if (!libreAutorizado.value) return;
-    libreAutorizado.value = false;
+    _limpiarAutorizacion();
     if (hayCostosFijos) setPrecioFijo(true);
   }
 
   void clearSelection() {
     selectedClient.value = null;
     cobrarInscripcion.value = true;
-    libreAutorizado.value = false;
+    _limpiarAutorizacion();
     paymentMethod.value = 'efectivo';
     limpiarReferencia();
     montoLibreController.clear();
@@ -504,108 +550,137 @@ class AbonarController extends GetxController
   }
 
   Future<void> procesarAbono() async {
-    if (selectedClient.value == null) {
+    if (isLoading.value || isSuccess.value) return;
+    final client = selectedClient.value;
+    final clienteId = client?.id;
+    if (client == null || clienteId == null) {
       _showSnackbar('Error', 'Debes seleccionar un cliente primero',
           isError: true);
       return;
     }
 
-    final falta = faltaParaCobrar;
-    if (falta != null) {
-      _showSnackbar('Falta un dato', falta, isError: true);
-      return;
-    }
-    if (!isPrecioFijo.value &&
-        necesitaCodigoParaLibre &&
-        !libreAutorizado.value) {
-      _showSnackbar('Falta autorización',
-          'Para un abono libre, pide al encargado su código.',
-          isError: true);
-      return;
-    }
-
-    final periods = durationValue.value;
-    final abono = montoAbono;
-    final inscripcion = inscripcionACobrar;
-    final descripcion = isPrecioFijo.value
-        ? 'Abono: $periods ${durationType.value.toLowerCase()} × \$${configuredPrice!.toStringAsFixed(2)}'
-        : 'Abono libre: $periods ${durationType.value.toLowerCase()} × \$${montoLibre.value.toStringAsFixed(2)} = \$${abono.toStringAsFixed(2)}';
-
+    final (candidata, error) = _prepararAbono(clienteId);
+    final pin = _pin;
     isLoading.value = true;
+    final almacen = AbonoPendiente.deSesionActual(clienteId);
     try {
-      final client = selectedClient.value!;
-      final periodStartDate = calculatePeriodStartDate();
-      final newExpirationDate = calculateNewExpirationDate();
-      final now = DateTime.now();
-
-      // Preparar modelo actualizado
-      final updatedClient = client.copyWith(
-        expirationDate: newExpirationDate,
-        isActive: true,
-        lastPaymentDate: now,
-        // Remover historial viejo si era un registro "nuevo" / muy vencido
-        accessHistory: client.accessHistory,
-      );
-
-      // El cliente y su ingreso, juntos: si el ingreso no se guarda, antes
-      // el cliente quedaba al corriente sin que el cobro apareciera en
-      // Ingresos, y nadie se enteraba. Volver a mandar el cliente da lo
-      // mismo (misma fecha de vencimiento).
-      final guardado = await EsperaGlobal.to.guardar(
-        () async {
-          await userRepository.actualizarCliente(client.id!, updatedClient);
-          await ingresoService.registrarAbono(
-            clienteId: client.id!,
-            clienteNombre: client.name,
-            monto: abono,
-            cuotaRegistro: inscripcion,
-            metodoPago: paymentMethod.value,
-            referenciaPago: usaReferenciaPago ? referenciaParaGuardar : null,
-            descripcion: descripcion,
-            usuarioStaff: 'Staff',
-            notas: [
-              isPrecioFijo.value ? 'Costo fijo' : 'Abono libre',
-              if (inscripcion > 0) 'con inscripción',
-            ].join(' · '),
-            periodoInicio: periodStartDate,
-            periodoFin: newExpirationDate,
-          );
-          return true;
-        },
-        queHace: 'registrar el abono',
-        generico: 'El abono no se registró. Intenta de nuevo.',
-        siQuedoEnDuda: 'Puede que el abono sí se haya registrado. Revisa '
-            'Ingresos antes de volver a cobrar.',
-      );
-
-      if (guardado != null) {
-        if (Get.isRegistered<IngresosController>()) {
-          IngresosController.refreshIngresosGlobally();
-        }
-
-        selectedClient.value = updatedClient;
-        // La autorización del abono libre era solo para este cobro.
-        libreAutorizado.value = false;
-
-        // Tras registrar a un cliente (desde el aviso del lector o desde
-        // Clientes) se regresa solo a donde se empezó, sin pantalla de éxito:
-        // el aviso basta.
-        if (alTerminar != AlTerminarAbono.abonarOtro) {
-          Get.back();
-          _showSnackbar('Listo', 'Abono registrado para ${client.name}');
-          return;
-        }
-
-        isSuccess.value = true;
-        _showSnackbar('Éxito', 'Abono registrado correctamente');
+      final anterior = await almacen?.leer() ??
+          (_pendiente.value?['p_cliente'] == clienteId
+              ? _pendiente.value
+              : null);
+      if (isClosed || selectedClient.value?.id != clienteId) return;
+      final nueva = anterior ?? candidata;
+      if (nueva == null) {
+        _showSnackbar('Revisa el cobro', error!, isError: true);
+        return;
       }
+      final solicitud = await almacen?.reservar(nueva) ?? nueva;
+      if (isClosed || selectedClient.value?.id != clienteId) return;
+      _pendiente.value = solicitud;
+      final guardado = await EsperaGlobal.to.guardar(
+        () => ingresoService.registrarAbono(solicitud, pin: pin),
+        queHace: 'registrar el abono',
+        generico:
+            'No se pudo confirmar el abono. Puedes reintentar el mismo cobro.',
+      );
+      if (guardado == null) return;
+
+      final estado = guardado.estado;
+      final pideCodigo = const {
+        'pin_requerido',
+        'pin_incorrecto',
+        'demasiados_intentos',
+        'sin_codigo',
+      }.contains(estado);
+      if (!pideCodigo) {
+        try {
+          await almacen?.quitar(solicitud['p_operacion']);
+        } catch (e) {
+          AppLogger.error(
+              'AbonarController', 'No se pudo quitar el abono pendiente', e);
+        }
+      }
+      if (isClosed || selectedClient.value?.id != clienteId) return;
+      _limpiarAutorizacion();
+      codigoPendiente.value = pideCodigo;
+      if (pideCodigo) {
+        final aviso = switch (estado) {
+          'demasiados_intentos' => 'Demasiados intentos. Espera unos minutos.',
+          'sin_codigo' => 'Pide al encargado que configure su código.',
+          _ => 'Pide al encargado su código para confirmar el abono pendiente.',
+        };
+        _showSnackbar('Falta autorización', aviso, isError: true);
+        return;
+      }
+
+      _pendiente.value = null;
+      if (estado == 'cliente_no_disponible') {
+        clearSelection();
+        _showSnackbar('Cliente no disponible', 'Vuelve a buscar al cliente.',
+            isError: true);
+        return;
+      }
+      if (estado == 'precios_cambiaron') {
+        await refrescar();
+        if (isClosed || selectedClient.value?.id != clienteId) return;
+        selectedClient.value =
+            _allClients.firstWhereOrNull((c) => c.id == clienteId) ?? client;
+        _modoInicial();
+        _showSnackbar('Revisa el cobro',
+            'El precio o la inscripción cambió. Confirma el monto actualizado.',
+            isError: true);
+        return;
+      }
+
+      if (Get.isRegistered<IngresosController>()) {
+        IngresosController.refreshIngresosGlobally();
+      }
+      selectedClient.value = client.copyWith(
+        expirationDate: guardado.vence,
+        lastPaymentDate: guardado.pagado,
+        isActive: true,
+      );
+      if (alTerminar != AlTerminarAbono.abonarOtro) {
+        Get.back();
+        _showSnackbar('Listo', 'Abono registrado para ${client.name}');
+        return;
+      }
+      isSuccess.value = true;
+      _showSnackbar('Éxito', 'Abono registrado correctamente');
     } catch (e) {
       AppLogger.error('AbonarController', 'No se pudo registrar el abono', e);
-      _showSnackbar('Error', 'No se pudo registrar el abono. Intenta de nuevo.',
+      _showSnackbar('Error', 'No se pudo confirmar el abono. Intenta de nuevo.',
           isError: true);
     } finally {
       isLoading.value = false;
     }
+  }
+
+  (Map<String, dynamic>?, String?) _prepararAbono(String clienteId) {
+    final falta = faltaParaCobrar;
+    if (falta != null ||
+        !totalAmount.isFinite ||
+        durationValue.value > 100000) {
+      return (null, falta ?? 'El monto o el periodo no es válido.');
+    }
+    if (!isPrecioFijo.value && necesitaCodigoParaLibre && _pin == null) {
+      return (null, 'Para un abono libre, pide al encargado su código.');
+    }
+    return (
+      {
+        'p_operacion': const Uuid().v4(),
+        'p_cliente': clienteId,
+        'p_periodo': durationType.value,
+        'p_cantidad': durationValue.value,
+        'p_fijo': isPrecioFijo.value,
+        'p_precio': isPrecioFijo.value ? configuredPrice : montoLibre.value,
+        'p_cobrar_inscripcion': cobrarInscripcion.value,
+        'p_inscripcion': inscripcionACobrar,
+        'p_metodo': paymentMethod.value,
+        'p_referencia': usaReferenciaPago ? referenciaParaGuardar : null,
+      },
+      null
+    );
   }
 
   void _showSnackbar(String title, String message, {bool isError = false}) {

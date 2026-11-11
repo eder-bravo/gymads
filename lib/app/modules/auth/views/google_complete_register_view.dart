@@ -19,7 +19,7 @@ class GoogleCompleteRegisterView extends GetView<RegisterController> {
     final c = context.colores;
     return Scaffold(
       body: Container(
-        decoration: BoxDecoration(gradient: c.fondoAcceso),
+        color: c.fondoAcceso,
         child: SafeArea(
           child: pantallaAcostada(context)
               ? _acostada(context)

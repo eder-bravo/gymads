@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,10 +7,13 @@ import 'package:get/get.dart';
 import 'package:gymads/app/core/utils/fallo_al_guardar.dart';
 import 'package:gymads/app/core/widgets/espera_global.dart';
 import 'package:gymads/app/data/models/ingreso_model.dart';
+import 'package:gymads/app/data/services/carrito_guardado.dart';
 import 'package:gymads/app/modules/abonar/views/cobrar_visita_view.dart';
 import 'package:gymads/core/theme/app_theme.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   tearDown(() {
     EsperaGlobal.to.reiniciar();
     Get.reset();
@@ -131,6 +135,42 @@ void main() {
     expect(enviado!.nombre, isNull);
     expect(enviado!.referencia, isNull);
     expect(enviado!.metodoPago, 'efectivo');
+  });
+
+  test('al reabrir recupera la visita pendiente y mantiene el importe original',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final directorio = await Directory.systemTemp.createTemp('gymone-visita-');
+    addTearDown(() => directorio.delete(recursive: true));
+    CarritoGuardado caja() => CarritoGuardado(
+          gymId: 'gym',
+          userId: 'cajera',
+          branchId: 'sede',
+          directorio: () async => directorio,
+        );
+    final intentos = <DatosVisita>[];
+    Future<void> registrar(DatosVisita datos) async {
+      intentos.add(datos);
+      if (intentos.length == 1) {
+        throw TimeoutException('Se perdió la respuesta');
+      }
+    }
+
+    final anterior = CobrarVisitaController(
+        precioDia: 50, registrar: registrar, almacen: caja());
+    anterior.nombreCtrl.text = 'Juan';
+    expect(await anterior.cobrar(), isNull);
+    anterior.onClose();
+
+    final regreso = CobrarVisitaController(
+        precioDia: 80, registrar: registrar, almacen: caja());
+    await regreso.revisarPendiente();
+    expect(regreso.pendiente.value?.monto, 50);
+    expect(await regreso.cobrar(), 50);
+    expect(intentos, hasLength(2));
+    expect(intentos.last, intentos.first);
+    expect(await caja().leerVisitaPendiente(), isNull);
+    regreso.onClose();
   });
 
   test('en Ingresos una visita se lee "Visita"', () {

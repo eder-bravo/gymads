@@ -23,7 +23,7 @@ class StaffCodeView extends GetView<StaffCodeController> {
     final c = context.colores;
     return Scaffold(
       body: Container(
-        decoration: BoxDecoration(gradient: c.fondoAcceso),
+        color: c.fondoAcceso,
         child: SafeArea(
           child: Column(
             children: [

@@ -21,7 +21,7 @@ class EmailConfirmationView extends StatelessWidget {
 
     return Scaffold(
       body: Container(
-        decoration: BoxDecoration(gradient: c.fondoAcceso),
+        color: c.fondoAcceso,
         child: SafeArea(
           child: Center(
             child: SingleChildScrollView(

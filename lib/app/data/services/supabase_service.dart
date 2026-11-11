@@ -1,16 +1,13 @@
-import 'dart:io';
 import 'package:gymads/app/core/utils/app_logger.dart';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../config/supabase_config.dart';
-import '../providers/supabase/supabase_storage_provider.dart';
 
 /// Servicio para gestionar las interacciones con Supabase
 ///
 /// Este servicio proporciona métodos para:
 /// - Verificar la conexión a la base de datos
 /// - Proporcionar acceso al cliente de Supabase
-/// - Métodos legacy de storage (en desuso)
 class SupabaseService {
   /// Cliente de Supabase para operaciones personalizadas
   static SupabaseClient get client => Supabase.instance.client;
@@ -49,31 +46,4 @@ class SupabaseService {
     }
   }
 
-  /// NOTA: Estos métodos se mantienen para compatibilidad durante la transición
-  /// Deberían eliminarse después de migrar todas las llamadas a los nuevos proveedores
-
-  /// Sube la foto de un usuario al bucket de Supabase (OBSOLETO)
-  /// @deprecated Usar SupabaseStorageProvider.uploadUserPhoto en su lugar
-  static Future<String?> uploadUserPhoto(String filePath, String userId) async {
-    try {
-      final File file = File(filePath);
-      final provider = SupabaseStorageProvider();
-      return await provider.uploadUserPhoto(file, userId);
-    } catch (e) {
-      AppLogger.error('SupabaseService', 'Fallo al subir la foto', e);
-      return null;
-    }
-  }
-
-  /// Elimina una foto de usuario del bucket de Supabase (OBSOLETO)
-  /// @deprecated Usar SupabaseStorageProvider.deleteUserPhoto en su lugar
-  static Future<bool> deleteUserPhoto(String photoUrl) async {
-    try {
-      final provider = SupabaseStorageProvider();
-      return await provider.deleteUserPhoto(photoUrl);
-    } catch (e) {
-      AppLogger.error('SupabaseService', 'Fallo al eliminar la foto', e);
-      return false;
-    }
-  }
 }

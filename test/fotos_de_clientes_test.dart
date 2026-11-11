@@ -4,8 +4,28 @@ import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:gymads/app/core/permissions/permissions.dart';
 import 'package:gymads/app/core/widgets/cached_user_image.dart';
 import 'package:gymads/app/data/services/fotos_de_clientes.dart';
+import 'package:gymads/app/data/services/storage_service.dart';
+import 'package:gymads/app/data/services/tenant_context_service.dart';
+
+class _AmbitoFotos extends GetxService implements TenantContextService {
+  @override
+  String? userId = 'persona-a';
+  @override
+  String? currentGymId = 'gimnasio-a';
+  @override
+  String? currentBranchId = 'sucursal-a';
+  bool gestionarClientes = true;
+
+  @override
+  bool can(Permission permiso) =>
+      permiso == Permission.gestionarClientes && gestionarClientes;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 void main() {
   // El bucket de las fotos sale de .env; en las pruebas, el de siempre.
@@ -41,5 +61,21 @@ void main() {
     final fotos = Get.put(FotosDeClientes());
     fotos.registrar('users/c.jpg', File('/tmp/c.jpg'));
     expect(fotos.archivo('users/c.jpg')?.path, '/tmp/c.jpg');
+  });
+
+  test('la caché de fotos separa cuentas y sucursales', () {
+    final ambito = _AmbitoFotos();
+    Get.put<TenantContextService>(ambito);
+    final storage = StorageService.instance;
+    const ruta = 'users/c.jpg';
+    final primeraClave = storage.stableKey(ruta);
+    expect(primeraClave, isNotNull);
+    ambito.userId = 'persona-b';
+    final segundaClave = storage.stableKey(ruta);
+    expect(segundaClave, isNot(primeraClave));
+    ambito.currentBranchId = 'sucursal-b';
+    expect(storage.stableKey(ruta), isNot(segundaClave));
+    ambito.gestionarClientes = false;
+    expect(storage.stableKey(ruta), isNull);
   });
 }

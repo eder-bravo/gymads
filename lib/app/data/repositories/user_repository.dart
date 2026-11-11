@@ -181,14 +181,8 @@ class UserRepository {
   ///   llegó (mala señal) y se vuelve a intentar, el número de cliente ya
   ///   existe con ese mismo cliente: se devuelve ese en vez de fallar.
   Future<UserModel> crearCliente(UserModel user, {File? photoFile}) async {
-    String? fotoSubida;
     if (photoFile != null) {
-      fotoSubida = await _subirFoto(
-        photoFile,
-        // Nombre provisional: el id real aún no existe.
-        DateTime.now().millisecondsSinceEpoch.toString(),
-      );
-      user = user.copyWith(photoUrl: fotoSubida);
+      user = user.copyWith(photoUrl: await _subirFoto(photoFile));
     }
 
     try {
@@ -198,25 +192,22 @@ class UserRepository {
           .select('id')
           .single()
           .timeout(limiteAlGuardar);
+      await _limpiarCaptura(photoFile);
       // Con su foto ya subida: quien lo recibe (Abonar) la muestra.
       return user.copyWith(id: fila['id'] as String);
     } catch (e) {
       final indice = restriccionUnicaViolada(e);
       if (indice == 'idx_users_branch_rfid_card') {
-        await _borrarFotoSuelta(fotoSubida);
         throw const GuardadoFallido('Esa tarjeta ya es de otro cliente.');
       }
       if (indice == 'idx_users_branch_user_number') {
         final existente = await _clientePorNumero(user.userNumber);
         if (existente != null && esElMismoAlta(existente, user)) {
-          // Ya se había guardado; la foto de este reintento sobra.
-          await _borrarFotoSuelta(fotoSubida);
+          await _limpiarCaptura(photoFile);
           return existente;
         }
-        await _borrarFotoSuelta(fotoSubida);
         throw const NumeroDeClienteEnUso();
       }
-      await _borrarFotoSuelta(fotoSubida);
       rethrow;
     }
   }
@@ -233,7 +224,7 @@ class UserRepository {
 
   /// Sube la foto de un cliente. Si no se puede, lanza [GuardadoFallido]: sin
   /// foto no se guarda nada.
-  Future<String> _subirFoto(File foto, String nombre) async {
+  Future<String> _subirFoto(File foto) async {
     if (!await foto.exists()) {
       throw const GuardadoFallido(
           'La foto ya no está disponible. Vuelve a tomarla.');
@@ -241,7 +232,7 @@ class UserRepository {
     String? url;
     try {
       url = await _storageProvider
-          .uploadUserPhoto(foto, nombre)
+          .uploadUserPhoto(foto)
           .timeout(limiteAlGuardar);
     } on TimeoutException {
       url = null;
@@ -253,13 +244,14 @@ class UserRepository {
     return url;
   }
 
-  /// Una foto que se subió para un guardado que al final no se hizo.
-  Future<void> _borrarFotoSuelta(String? url) async {
-    if (url == null) return;
+  /// Conserva la captura para un reintento hasta que se confirme el guardado.
+  /// La BD se encarga de retirar cualquier archivo subido que quede sin usar.
+  Future<void> _limpiarCaptura(File? foto) async {
+    if (foto == null) return;
     try {
-      await _storageProvider.deleteUserPhoto(url);
+      if (await foto.exists()) await foto.delete();
     } catch (_) {
-      // Una foto huérfana no afecta a nadie.
+      AppLogger.warning('UserRepository', 'No se pudo limpiar la captura local');
     }
   }
 
@@ -300,29 +292,19 @@ class UserRepository {
   ///
   /// La foto solo se toca si se manda una nueva, y es obligatoria: si no se
   /// puede subir, no se guarda nada (antes se guardaba el resto con la foto
-  /// vieja). `UserModel.toJson()` incluye siempre `photo_url`, y varios
-  /// formularios arman el modelo sin ella, así que enviarla vacía borraba la
-  /// que ya estaba guardada. Como ninguna pantalla ofrece "quitar la foto",
-  /// aquí un `photo_url` vacío significa *no la cambies*, nunca *bórrala*.
+  /// vieja). Las ediciones sin captura conservan la foto vigente aunque el
+  /// modelo se haya cargado antes de que otro dispositivo la reemplazara.
   Future<void> actualizarCliente(String id, UserModel user,
       {File? photoFile}) async {
-    String? fotoAnterior;
-    String? fotoNueva;
-
-    if (photoFile != null) {
-      // La foto vigente se lee de la BD y no del modelo: quien llama pone
-      // `photoUrl` en null al mandar una foto nueva, de modo que el modelo
-      // ya no la trae.
-      fotoAnterior = (await getUserById(id))?.photoUrl ?? user.photoUrl;
-      // Con el id real del cliente como nombre.
-      fotoNueva = await _subirFoto(photoFile, id);
-      user = user.copyWith(photoUrl: fotoNueva);
-    }
-
-    final payload = user.toJson();
-    final photoUrl = payload['photo_url'] as String?;
-    if (photoUrl == null || photoUrl.isEmpty) {
+    // Una edición de ficha puede venir de antes del último abono.
+    final payload = user.toJson()
+      ..remove('expiration_date')
+      ..remove('last_payment_date')
+      ..remove('is_active');
+    if (photoFile == null) {
       payload.remove('photo_url');
+    } else {
+      payload['photo_url'] = await _subirFoto(photoFile);
     }
 
     final List<dynamic> filas;
@@ -334,32 +316,16 @@ class UserRepository {
           .select('id')
           .timeout(limiteAlGuardar);
     } catch (e) {
-      await _borrarFotoSuelta(fotoNueva);
       if (restriccionUnicaViolada(e) == 'idx_users_branch_rfid_card') {
         throw const GuardadoFallido('Esa tarjeta ya es de otro cliente.');
       }
       rethrow;
     }
     if (filas.isEmpty) {
-      await _borrarFotoSuelta(fotoNueva);
       throw const GuardadoFallido('No se pudo guardar el cliente.');
     }
 
-    // La anterior se borra al final, con la nueva ya confirmada en la BD.
-    // Borrándola antes, un fallo en el update dejaba al cliente sin foto y
-    // apuntando a un objeto que ya no existe.
-    if (fotoNueva != null &&
-        fotoAnterior != null &&
-        fotoAnterior.isNotEmpty &&
-        fotoAnterior != fotoNueva) {
-      try {
-        await _storageProvider.deleteUserPhoto(fotoAnterior);
-      } catch (e) {
-        AppLogger.warning(
-            'UserRepository', 'No se pudo eliminar la foto anterior');
-        // Un objeto huérfano es preferible a fallar una actualización válida
-      }
-    }
+    await _limpiarCaptura(photoFile);
   }
 
   /// Compatibilidad (Abonar, check-in): como [actualizarCliente], pero
@@ -377,29 +343,11 @@ class UserRepository {
   /// Elimina un usuario por su ID
   Future<bool> deleteUser(String id) async {
     try {
-      // La foto se lee ANTES del delete: después de borrar la fila ya no hay
-      // forma de saber qué objeto del bucket le pertenecía (el nombre del
-      // archivo no contiene el id real del usuario).
-      final foto = (await getUserById(id))?.photoUrl;
-
       final response = await _apiProvider.delete(id);
 
       if (response['error']) {
         AppLogger.error('UserRepository', 'Fallo al eliminar el usuario');
         return false;
-      }
-
-      // Se borra al final, con la fila ya eliminada: si el delete fallara
-      // después de quitar la foto, el cliente quedaría apuntando a un objeto
-      // inexistente.
-      if (foto != null && foto.isNotEmpty) {
-        try {
-          await _storageProvider.deleteUserPhoto(foto);
-        } catch (e) {
-          AppLogger.warning('UserRepository', 'No se pudo eliminar la foto del usuario');
-          // Un objeto huérfano es preferible a reportar como fallida una
-          // eliminación que sí se completó en la base de datos
-        }
       }
 
       return true;

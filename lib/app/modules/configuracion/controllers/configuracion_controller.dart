@@ -11,7 +11,6 @@ import '../../../core/permissions/staff_role.dart';
 import '../../../data/config/rfid_config.dart';
 import '../../../data/services/rfid_reader_service.dart';
 import '../../../data/services/background_rfid_service.dart';
-import '../../../data/services/storage_service.dart';
 import '../../../data/services/tenant_context_service.dart';
 import '../../../data/services/welcome_tour_service.dart';
 import '../../../data/services/image_cache_service.dart';
@@ -1082,15 +1081,9 @@ class ConfiguracionController extends GetxController with ScreenTourMixin {
     try {
       isLoading.value = true;
 
-      // Primero las fotos de los clientes: después de
-      // borrar el gimnasio ya no se sabe cuáles eran (las fotos no llevan el
-      // gimnasio en el nombre) y la sesión ya no puede borrarlas. Si algo no
-      // se borra, se corta aquí, con todo lo demás intacto, para reintentar.
+      // La cascada retira las fotos después de eliminar a los clientes.
       final borrado = await EsperaGlobal.to.guardar(
         () async {
-          if (!await StorageService.instance.borrarFotosDelGimnasio(gymId)) {
-            throw Exception('No se pudieron borrar las fotos');
-          }
           await Supabase.instance.client
               .rpc('delete_gym_cascade', params: {'p_gym_id': gymId});
           return true;

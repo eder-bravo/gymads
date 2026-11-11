@@ -65,22 +65,13 @@ class _Precios extends Fake implements AbonoPricesRepository {
 
 class _Ingresos extends Fake implements IngresoService {
   int cobros = 0;
+  String? ultimoPin;
   @override
-  Future<bool> registrarAbono({
-    required String clienteId,
-    required String clienteNombre,
-    required double monto,
-    double cuotaRegistro = 0,
-    required String metodoPago,
-    required String descripcion,
-    required String usuarioStaff,
-    String? notas,
-    DateTime? periodoInicio,
-    DateTime? periodoFin,
-    String? referenciaPago,
-  }) async {
+  Future<ResultadoAbono> registrarAbono(Map<String, dynamic> solicitud,
+      {String? pin}) async {
     cobros++;
-    return true;
+    ultimoPin = pin;
+    return (estado: 'ok', vence: DateTime(2028), pagado: DateTime.now());
   }
 }
 
@@ -221,6 +212,7 @@ void main() {
       await c.procesarAbono();
       await tester.pumpAndSettle();
       expect(ingresos.cobros, 1);
+      expect(ingresos.ultimoPin, '1234');
       // Para el siguiente cliente se vuelve a pedir.
       expect(c.libreAutorizado.value, isFalse);
       c.clearSelection();
@@ -268,6 +260,7 @@ void main() {
     await c.procesarAbono();
     await tester.pumpAndSettle();
     expect(ingresos.cobros, 1);
+    expect(ingresos.ultimoPin, isNull);
     expect(codigo.intentos, 0);
     await terminar(tester);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));

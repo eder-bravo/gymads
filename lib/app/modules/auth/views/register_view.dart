@@ -18,7 +18,7 @@ class RegisterView extends GetView<RegisterController> {
     final c = context.colores;
     return Scaffold(
       body: Container(
-        decoration: BoxDecoration(gradient: c.fondoAcceso),
+        color: c.fondoAcceso,
         child: ContenidoEscritorio(
           // La columna conserva un ancho cómodo en escritorio y tableta.
           anchoMaximo: _dosTarjetas(context) ? 1100 : 720,

@@ -608,11 +608,6 @@ class ClienteDetailView extends GetView<ClientesController> {
             joinDate: cliente.joinDate,
             accessHistory: cliente.accessHistory,
             photoUrl: photoFile == null ? cliente.photoUrl : null,
-            // Conservar los datos de vigencia: el formulario no los edita y
-            // enviarlos vacíos borraría la vigencia del cliente en la BD.
-            expirationDate: cliente.expirationDate,
-            lastPaymentDate: cliente.lastPaymentDate,
-            isActive: cliente.isActive,
           );
 
           // Se cierra solo si se guardó: si falla (sin conexión, tarjeta de

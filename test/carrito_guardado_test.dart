@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
@@ -12,10 +13,21 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class _Ventas extends Fake implements SaleRepository {
   bool falla = false;
+  bool perderRespuesta = false;
+  final intentos = <Sale>[];
+  final recibos = <String, Sale>{};
+
   @override
-  Future<({Sale? sale, List<String> stockFallido})> createSale(
-          Sale sale) async =>
-      (sale: falla ? null : sale, stockFallido: const <String>[]);
+  Future<({String estado, Sale? venta})> createSale(Sale sale) async {
+    intentos.add(sale);
+    if (falla) return (estado: 'catalogo_cambio', venta: null);
+    final recibo = recibos.putIfAbsent(sale.id!, () => sale);
+    if (perderRespuesta) {
+      perderRespuesta = false;
+      throw TimeoutException('Se perdió la respuesta tras guardar');
+    }
+    return (estado: 'ok', venta: recibo);
+  }
 }
 
 class _Venta extends PointOfSaleController {
@@ -179,6 +191,43 @@ void main() {
       regreso.onClose();
     });
   }
+
+  test('al volver tras perder la respuesta recupera el mismo recibo', () async {
+    final directorio = await Directory.systemTemp.createTemp('gymone-caja-');
+    addTearDown(() => directorio.delete(recursive: true));
+    CarritoGuardado caja({String usuario = 'usuario'}) => CarritoGuardado(
+          gymId: 'gym',
+          userId: usuario,
+          branchId: 'sucursal',
+          directorio: () async => directorio,
+        );
+    final ventas = _Ventas()..perderRespuesta = true;
+    final venta = _Venta(caja(), ventas: ventas);
+    await venta.addProductToCart(producto('Agua'), quantity: 2);
+    venta.setReceivedAmount(50);
+    expect(await venta.processSale(), isFalse);
+    expect(ventas.recibos, hasLength(1));
+    venta.onClose();
+
+    final otroUsuario = _Venta(caja(usuario: 'otra-cajera'), ventas: ventas);
+    await otroUsuario.restaurarCarrito();
+    expect(otroUsuario.ventaPendiente, isNull);
+    otroUsuario.onClose();
+
+    final regreso = _Venta(caja(), ventas: ventas);
+    await regreso.restaurarCarrito();
+    expect(regreso.ventaPendiente?.montoFinal, 40);
+    expect(regreso.ventaPendiente?.montoRecibido, 50);
+    await regreso.addProductToCart(producto('Barra'));
+    expect(regreso.totalUnidades, 2);
+    expect(await regreso.processSale(), isTrue);
+    expect(ventas.intentos.map((venta) => venta.id).toSet(), hasLength(1));
+    expect(ventas.recibos, hasLength(1));
+    expect(regreso.ultimaVenta?.cambio, 10);
+    expect(await caja().leerVentaPendiente(), isNull);
+    expect(await caja().leer(), isNull);
+    regreso.onClose();
+  });
 
   test('un borrador dañado no rompe Venta', () async {
     SharedPreferences.setMockInitialValues({

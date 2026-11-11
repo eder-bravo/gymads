@@ -1,146 +1,37 @@
 import 'dart:io';
+
 import 'package:gymads/app/core/utils/app_logger.dart';
-import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import '../../config/supabase_config.dart';
-import '../../services/storage_service.dart';
-import '../../services/supabase_service.dart';
+import 'package:uuid/uuid.dart';
+
 import '../../../core/services/image_compression_service.dart';
+import '../../config/supabase_config.dart';
+import '../../services/supabase_service.dart';
+import '../../services/tenant_query_helper.dart';
 
-/// Proveedor para operaciones de almacenamiento de archivos en Supabase
-/// 
-/// Esta clase se encarga de:
-/// - Subir archivos al bucket de Supabase
-/// - Eliminar archivos del bucket de Supabase
-/// - Generar URLs públicas para los archivos
 class SupabaseStorageProvider {
-  /// Sube un archivo al bucket de Supabase
-  /// 
-  /// @param file Archivo a subir
-  /// @param path Ruta donde se guardará el archivo (sin nombre de archivo)
-  /// @param fileName Nombre del archivo (si es null, se usará el nombre original)
-  /// @return URL pública del archivo o null si hubo error
-  Future<String?> uploadFile(File file, String path, {String? fileName}) async {
+  /// Sube una foto nueva y devuelve su ruta dentro del bucket privado.
+  Future<String?> uploadUserPhoto(File photoFile) async {
+    final gymId = TenantQueryHelper.gymIdOrNull;
+    final branchId = TenantQueryHelper.branchIdOrNull;
+    if (gymId == null || branchId == null) return null;
+
     try {
-      if (!await file.exists()) {
-        if (kDebugMode && SupabaseConfig.debugMode) {
-          AppLogger.error('SupabaseStorageProvider', 'El archivo no existe');
-        }
-        return null;
-      }
-      
-      // Generar nombre único si no se proporciona
-      final name = fileName ?? '${DateTime.now().millisecondsSinceEpoch}_${file.path.split('/').last}';
-      // Construir ruta completa (asegurar que termina con /)
-      final fullPath = path.endsWith('/') ? '$path$name' : '$path/$name';
-      
-      // Leer archivo como bytes
-      final bytes = await file.readAsBytes();
-      
-      // Subir archivo
-      await SupabaseService.client.storage.from(SupabaseConfig.bucketName).uploadBinary(
-        fullPath,
-        bytes,
-        fileOptions: const FileOptions(contentType: 'image/jpeg', upsert: true),
+      final bytes = await ImageCompressionService.compressBytes(
+        imageBytes: await photoFile.readAsBytes(),
       );
-      
-      if (kDebugMode && SupabaseConfig.debugMode) {
-        AppLogger.info('SupabaseStorageProvider', 'Archivo subido correctamente');
-      }
-      
-      // Generar URL pública
-      final publicUrl = '${SupabaseConfig.storageUrl}/${SupabaseConfig.bucketName}/$fullPath';
-      return publicUrl;
+      final path = 'users/$gymId/$branchId/${const Uuid().v4()}.jpg';
+      await SupabaseService.client.storage
+          .from(SupabaseConfig.bucketName)
+          .uploadBinary(
+            path,
+            bytes,
+            fileOptions: const FileOptions(contentType: 'image/jpeg'),
+          );
+      return path;
     } catch (e) {
-      if (kDebugMode && SupabaseConfig.debugMode) {
-        AppLogger.error('SupabaseStorageProvider', 'Error al subir archivo', e);
-      }
+      AppLogger.error('SupabaseStorageProvider', 'No se pudo subir la foto', e);
       return null;
     }
-  }
-  
-  /// Sube una foto de usuario a Supabase con compresión automática
-  /// 
-  /// @param photoFile Archivo de imagen a subir (será comprimido automáticamente)
-  /// @param userId ID del usuario para identificar la foto
-  /// @return URL pública de la foto o null si hubo error
-  Future<String?> uploadUserPhoto(File photoFile, String userId) async {
-    try {
-      if (kDebugMode && SupabaseConfig.debugMode) {
-        AppLogger.info('SupabaseStorageProvider', 'Comprimiendo y optimizando imagen para usuario');
-      }
-
-      // Comprimir y optimizar la imagen antes de subir
-      final optimizedFile = await ImageCompressionService.compressAndOptimize(
-        imageFile: photoFile,
-        maxSize: 800, // Tamaño máximo para perfiles
-        quality: 85,  // Calidad óptima
-      );
-
-      if (kDebugMode && SupabaseConfig.debugMode) {
-        final originalSize = await photoFile.length();
-        final optimizedSize = await optimizedFile.length();
-        final reduction = ((1 - optimizedSize / originalSize) * 100).toStringAsFixed(1);
-        AppLogger.info('SupabaseStorageProvider', 'Reducción de tamaño: $reduction%');
-        AppLogger.info('SupabaseStorageProvider', 'Original: ${(originalSize / 1024).toStringAsFixed(2)} KB');
-        AppLogger.info('SupabaseStorageProvider', 'Optimizada: ${(optimizedSize / 1024).toStringAsFixed(2)} KB');
-      }
-
-      // Subir la imagen optimizada
-      final result = await uploadFile(
-        optimizedFile,
-        'users',
-        fileName: '${userId}_${DateTime.now().millisecondsSinceEpoch}.jpg',
-      );
-
-      // Limpiar el archivo temporal optimizado
-      try {
-        if (await optimizedFile.exists()) {
-          await optimizedFile.delete();
-        }
-      } catch (e) {
-        AppLogger.warning('SupabaseStorageProvider', 'No se pudo eliminar archivo temporal');
-      }
-
-      // Limpiar la foto original capturada (vive en Application Documents,
-      // el SO no la purga solo — hay que borrarla explícitamente).
-      try {
-        if (await photoFile.exists()) {
-          await photoFile.delete();
-        }
-      } catch (e) {
-        AppLogger.warning('SupabaseStorageProvider', 'No se pudo eliminar la foto original');
-      }
-
-      return result;
-    } catch (e) {
-      if (kDebugMode && SupabaseConfig.debugMode) {
-        AppLogger.error('SupabaseStorageProvider', 'Error al procesar y subir foto de usuario', e);
-      }
-      return null;
-    }
-  }
-
-  /// Elimina un archivo del bucket de Supabase
-  /// 
-  /// @param url URL completa del archivo a eliminar
-  /// @return true si la eliminación fue exitosa, false en caso contrario
-  Future<bool> deleteFile(String url) async {
-    // Con el mismo lector de rutas que usa la app para mostrar las fotos: el
-    // corte por texto que había aquí dejaba una ruta vacía y no borraba nada.
-    if (StorageService.instance.objeto(url) == null) {
-      AppLogger.warning(
-          'SupabaseStorageProvider', 'No se reconoce el archivo a eliminar');
-      return false;
-    }
-    return StorageService.instance.borrar([url]);
-  }
-
-  /// Elimina una foto de usuario
-  /// 
-  /// @param photoUrl URL completa de la foto a eliminar
-  /// @return true si la eliminación fue exitosa, false en caso contrario
-  Future<bool> deleteUserPhoto(String photoUrl) async {
-    return deleteFile(photoUrl);
   }
 }

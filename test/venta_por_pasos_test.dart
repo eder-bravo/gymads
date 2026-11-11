@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
@@ -15,12 +17,20 @@ import 'package:showcaseview/showcaseview.dart';
 /// Guarda la venta sin ir a la red.
 class _Ventas implements SaleRepository {
   final guardadas = <Sale>[];
+  bool perderRespuesta = false;
+  final intentos = <String?>[];
 
   @override
-  Future<({Sale? sale, List<String> stockFallido})> createSale(
-      Sale sale) async {
-    guardadas.add(sale);
-    return (sale: sale, stockFallido: const <String>[]);
+  Future<({String estado, Sale? venta})> createSale(Sale sale) async {
+    intentos.add(sale.id);
+    if (!guardadas.any((guardada) => guardada.id == sale.id)) {
+      guardadas.add(sale);
+    }
+    if (perderRespuesta) {
+      perderRespuesta = false;
+      throw TimeoutException('Se perdió la respuesta');
+    }
+    return (estado: 'ok', venta: sale);
   }
 
   @override
@@ -150,6 +160,32 @@ void main() {
       expect(tester.takeException(), isNull);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   }
+
+  testWidgets('teléfono: recupera un cobro sin volver a capturar el monto',
+      (tester) async {
+    venta.ventas.perderRespuesta = true;
+    await mostrar(tester, const Size(390, 844));
+    for (final accion in [
+      'Agua natural 1 L',
+      'Continuar',
+      'Ir a cobrar',
+      'Efectivo',
+      '\$20.00',
+      'Cobrar \$15.00',
+    ]) {
+      await tester.tap(find.text(accion));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('Venta pendiente de confirmación'), findsOneWidget);
+    expect(find.text('Cobrar \$15.00'), findsNothing);
+    await tester.tap(find.text('Confirmar venta pendiente'));
+    await tester.pumpAndSettle();
+    expect(find.text('¡Listo!'), findsOneWidget);
+    expect(find.text('\$5.00'), findsOneWidget);
+    expect(venta.ventas.intentos, hasLength(2));
+    expect(venta.ventas.intentos.toSet(), hasLength(1));
+    expect(venta.ventas.guardadas, hasLength(1));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('teléfono: con tarjeta el paso 4 pide el folio', (tester) async {
     await mostrar(tester, const Size(390, 844));

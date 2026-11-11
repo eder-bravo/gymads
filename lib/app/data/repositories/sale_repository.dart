@@ -7,49 +7,33 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 class SaleRepository {
   final SupabaseClient _supabase = SupabaseService.client;
 
-  /// Crear una nueva venta
-  ///
-  /// La venta se registra en la tabla 'ingresos' y luego se descuenta el stock
-  /// de cada producto.
-  ///
-  /// El cobro y el inventario se reportan por separado a propósito. Una vez
-  /// insertado el ingreso el dinero ya se cobró; si después falla el descuento
-  /// de stock, decir que la venta falló haría que se cobrara dos veces. Por eso
-  /// [sale] llega null solo cuando no se registró nada, y los productos cuyo
-  /// stock no se pudo mover se devuelven aparte en [stockFallido] para avisar
-  /// que hay que corregirlos a mano.
-  ///
-  /// Si el ingreso no se pudo insertar, el error sale tal cual: así quien
-  /// cobra ve si fue la conexión o la base de datos.
-  Future<({Sale? sale, List<String> stockFallido})> createSale(Sale sale) async {
-    final response = await _supabase
-        .from('ingresos')
-        .insert(TenantQueryHelper.withTenant(sale.toJson()))
-        .select()
-        .single();
-    final createdSale = Sale.fromJson(response);
-
-    // A partir de aquí la venta ya está cobrada.
-    final stockFallido = <String>[];
-    for (final item in sale.items) {
-      await _registerProductTransaction(
-        productId: item.productId,
-        productName: item.productName,
-        quantity: item.quantity,
-        unitPrice: item.unitPrice,
-        staffUser: sale.usuarioStaff,
-      );
-
-      try {
-        await _updateProductStock(item.productId, -item.quantity);
-      } catch (e) {
-        AppLogger.error('SaleRepository',
-            'Error al descontar stock de ${item.productName}', e);
-        stockFallido.add(item.productName);
-      }
-    }
-
-    return (sale: createdSale, stockFallido: stockFallido);
+  /// El servidor guarda el ingreso, el movimiento y el stock juntos.
+  Future<({String estado, Sale? venta})> createSale(Sale solicitud) async {
+    final respuesta = await _supabase.rpc('registrar_venta', params: {
+      'p_operacion': solicitud.id,
+      'p_venta': {
+        'items_detalle': [
+          for (final item in solicitud.items)
+            {
+              'product_id': item.productId,
+              'quantity': item.quantity,
+              'unit_price': item.unitPrice,
+            },
+        ],
+        'monto_final': solicitud.montoFinal,
+        'metodo_pago': solicitud.metodoPago,
+        'impuestos': solicitud.impuestos,
+        'descuento': solicitud.descuento,
+        'monto_recibido': solicitud.montoRecibido,
+        'referencia_pago': solicitud.referenciaPago,
+      },
+    }) as Map<String, dynamic>;
+    final venta = respuesta['venta'];
+    return (
+      estado: respuesta['estado'] as String,
+      venta:
+          venta == null ? null : Sale.fromJson(venta as Map<String, dynamic>),
+    );
   }
 
   /// Obtener todas las ventas de productos
@@ -147,7 +131,8 @@ class SaleRepository {
         'average_sale': todayCount > 0 ? todayTotal / todayCount : 0,
       };
     } catch (e) {
-      AppLogger.error('SaleRepository', 'Error al obtener estadísticas de ventas', e);
+      AppLogger.error(
+          'SaleRepository', 'Error al obtener estadísticas de ventas', e);
       return {
         'today_total': 0.0,
         'today_count': 0,
@@ -156,46 +141,6 @@ class SaleRepository {
         'average_sale': 0.0,
       };
     }
-  }
-
-  /// Registrar transacción de producto (salida por venta)
-  Future<void> _registerProductTransaction({
-    required String productId,
-    required String productName,
-    required int quantity,
-    required double unitPrice,
-    required String staffUser,
-  }) async {
-    try {
-      await _supabase.from('product_transactions').insert(
-            TenantQueryHelper.withTenant({
-              'product_id': productId,
-              'product_name': productName,
-              'type': 'salida',
-              'quantity': quantity,
-              'unit_price': unitPrice,
-              'staff_user': staffUser,
-              'notes': 'Venta de producto',
-            }),
-          );
-    } catch (e) {
-      AppLogger.error('SaleRepository', 'Error al registrar transacción de producto', e);
-    }
-  }
-
-  /// Descuenta [quantityChange] del stock del producto en un solo UPDATE.
-  ///
-  /// El resultado puede quedar negativo a propósito: es el faltante, las
-  /// unidades que salieron sin existencias. Se salda solo al reponer.
-  ///
-  /// A diferencia del resto del repositorio, este error NO se traga: si el
-  /// stock no se movió, la venta no está bien registrada y quien cobra tiene
-  /// que enterarse.
-  Future<void> _updateProductStock(String productId, int quantityChange) async {
-    await _supabase.rpc('ajustar_stock_producto', params: {
-      'p_product_id': productId,
-      'p_delta': quantityChange,
-    });
   }
 
   /// Obtener productos más vendidos
@@ -234,7 +179,8 @@ class SaleRepository {
 
       return sortedProducts.take(limit).toList();
     } catch (e) {
-      AppLogger.error('SaleRepository', 'Error al obtener productos más vendidos', e);
+      AppLogger.error(
+          'SaleRepository', 'Error al obtener productos más vendidos', e);
       return [];
     }
   }

@@ -84,11 +84,9 @@ class ColoresTema extends ThemeExtension<ColoresTema> {
 
   /// El fondo de las pantallas de acceso (inicio de sesión, registro, código
   /// de staff).
-  final LinearGradient fondoAcceso;
+  final Color fondoAcceso;
 
-  /// La tarjeta de las pantallas de acceso: translúcida sobre el degradado
-  /// oscuro, blanca y sólida en claro (translúcida, la sombra se veía a
-  /// través y la volvía gris).
+  /// La superficie del formulario de acceso.
   final Color tarjetaAcceso;
 
   /// Sombra de tarjetas: en claro, mucho más suave.
@@ -110,12 +108,8 @@ class ColoresTema extends ThemeExtension<ColoresTema> {
     divisor: Color(0x14FFFFFF), // blanco 8 %
     cabeceraDesde: Color(0xFF11151F),
     cabeceraHasta: Color(0xFF1A2332),
-    fondoAcceso: LinearGradient(
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
-      colors: [Color(0xFF1a1a2e), Color(0xFF16213e), Color(0xFF0f3460)],
-    ),
-    tarjetaAcceso: Color(0x0DFFFFFF), // blanco 5 %
+    fondoAcceso: Color(0xFF171A1F),
+    tarjetaAcceso: Color(0xFF1D2026),
     sombra: Color(0x33000000), // negro 20 %
   );
 
@@ -135,11 +129,7 @@ class ColoresTema extends ThemeExtension<ColoresTema> {
     divisor: Color(0x14000000), // negro 8 %
     cabeceraDesde: Color(0xFFFFFFFF),
     cabeceraHasta: Color(0xFFEAF1F7),
-    fondoAcceso: LinearGradient(
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
-      colors: [Color(0xFFFFFFFF), Color(0xFFF1F4F9), Color(0xFFE3EBF5)],
-    ),
+    fondoAcceso: Color(0xFFF1F4F8),
     tarjetaAcceso: Color(0xFFFFFFFF),
     sombra: Color(0x14000000), // negro 8 %
   );
@@ -160,7 +150,7 @@ class ColoresTema extends ThemeExtension<ColoresTema> {
     Color? divisor,
     Color? cabeceraDesde,
     Color? cabeceraHasta,
-    LinearGradient? fondoAcceso,
+    Color? fondoAcceso,
     Color? tarjetaAcceso,
     Color? sombra,
   }) {
@@ -206,7 +196,7 @@ class ColoresTema extends ThemeExtension<ColoresTema> {
       divisor: mezcla(divisor, other.divisor),
       cabeceraDesde: mezcla(cabeceraDesde, other.cabeceraDesde),
       cabeceraHasta: mezcla(cabeceraHasta, other.cabeceraHasta),
-      fondoAcceso: LinearGradient.lerp(fondoAcceso, other.fondoAcceso, t)!,
+      fondoAcceso: mezcla(fondoAcceso, other.fondoAcceso),
       tarjetaAcceso: mezcla(tarjetaAcceso, other.tarjetaAcceso),
       sombra: mezcla(sombra, other.sombra),
     );

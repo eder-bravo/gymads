@@ -1143,8 +1143,27 @@ class AbonarView extends GetView<AbonarController> {
   Widget _botonCobrar(BuildContext context,
       {bool directo = false, bool enPanel = false}) {
     final c = context.colores;
+    final pendiente = controller.montoPendiente;
+    final pideCodigo = controller.codigoPendiente.value;
     final falta = controller.faltaParaCobrar;
     final enResumen = directo || controller.pasoActual.value == 3;
+    final String texto;
+    final VoidCallback? alPulsar;
+    if (pendiente != null) {
+      texto = pideCodigo
+          ? 'Autorizar abono pendiente'
+          : 'Confirmar abono de ${pesos(pendiente)}';
+      alPulsar = pideCodigo
+          ? () => _pedirCodigo(context)
+          : controller.procesarAbono;
+    } else {
+      texto = !enResumen
+          ? 'Continuar'
+          : falta == null ? 'Cobrar ${pesos(controller.totalAmount)}' : 'Cobrar';
+      alPulsar = falta == null
+          ? (enResumen ? controller.procesarAbono : controller.continuar)
+          : null;
+    }
     final contenido = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: enPanel
@@ -1153,7 +1172,12 @@ class AbonarView extends GetView<AbonarController> {
               ? CrossAxisAlignment.end
               : CrossAxisAlignment.center,
       children: [
-        if (falta != null)
+        if (pendiente != null)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 8),
+            child: Text('Se conservarán los datos del cobro anterior.'),
+          )
+        else if (falta != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(
@@ -1162,17 +1186,9 @@ class AbonarView extends GetView<AbonarController> {
             ),
           ),
         BotonGuardar(
-          texto: !enResumen
-              ? 'Continuar'
-              : falta == null
-                  ? 'Cobrar ${pesos(controller.totalAmount)}'
-                  : 'Cobrar',
+          texto: texto,
           guardando: controller.isLoading.value,
-          onPressed: falta != null
-              ? null
-              : enResumen
-                  ? controller.procesarAbono
-                  : controller.continuar,
+          onPressed: alPulsar,
         ),
       ],
     );

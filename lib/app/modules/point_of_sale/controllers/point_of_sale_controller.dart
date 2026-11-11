@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:gymads/app/core/utils/app_logger.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 import '../../../core/utils/screen_tour_mixin.dart';
 import '../../../core/widgets/escaner_codigo_view.dart';
 import '../../../core/utils/snackbar_helper.dart';
@@ -53,21 +54,48 @@ class PointOfSaleController extends GetxController
   CarritoGuardado? _carritoGuardado;
   Future<void>? _cargaCarrito;
   bool _carritoModificado = false;
+  final _ventaPendiente = Rxn<Sale>();
+  final _revisandoCarrito = false.obs;
+  final _errorDeCarrito = false.obs;
+
+  Sale? get ventaPendiente => _ventaPendiente.value;
+  bool get revisandoCarrito => _revisandoCarrito.value;
+  bool get errorDeCarrito => _errorDeCarrito.value;
+  bool get bloqueaEdicion =>
+      ventaPendiente != null || errorDeCarrito || isProcessingPayment;
 
   /// Se comparte la misma carga entre el arranque y la primera interacción.
   Future<void> restaurarCarrito() => _cargaCarrito ??= _restaurarCarrito();
 
   Future<void> _restaurarCarrito() async {
     _carritoGuardado ??= CarritoGuardado.deSesionActual();
-    final borrador = await _carritoGuardado?.leer();
-    if (_carritoModificado) {
-      await guardarCarrito();
-    } else if (borrador != null && !isClosed) {
-      _cartItems.assignAll(borrador.items);
-      _discountAmount.value = borrador.descuento;
-      _taxRate.value = borrador.impuesto;
-      _calculateTotals(guardar: false);
+    _revisandoCarrito.value = true;
+    try {
+      _ventaPendiente.value = await _carritoGuardado?.leerVentaPendiente();
+      final borrador = await _carritoGuardado?.leer();
+      if (isClosed) return;
+      if (_carritoModificado) {
+        await guardarCarrito();
+      } else if (borrador != null) {
+        _cartItems.assignAll(borrador.items);
+        _discountAmount.value = borrador.descuento;
+        _taxRate.value = borrador.impuesto;
+        _calculateTotals(guardar: false);
+      }
+      _errorDeCarrito.value = false;
+    } catch (e) {
+      AppLogger.error(
+          'PointOfSaleController', 'No se pudo leer la venta pendiente', e);
+      _errorDeCarrito.value = true;
+    } finally {
+      _revisandoCarrito.value = false;
     }
+  }
+
+  Future<void> reintentarLeerCarrito() async {
+    if (revisandoCarrito) return;
+    _cargaCarrito = null;
+    await restaurarCarrito();
   }
 
   Future<void> guardarCarrito() async {
@@ -137,12 +165,14 @@ class PointOfSaleController extends GetxController
 
   /// Pasa al cobro (escritorio y tableta). Sin productos no hay qué cobrar.
   void irACobrar() {
-    if (_cartItems.isEmpty) return;
+    if (bloqueaEdicion || _cartItems.isEmpty) return;
     _etapa.value = EtapaVenta.cobro;
   }
 
   /// Vuelve a los productos para corregir la venta antes de cobrar.
-  void regresarALaVenta() => _etapa.value = EtapaVenta.productos;
+  void regresarALaVenta() {
+    if (!bloqueaEdicion) _etapa.value = EtapaVenta.productos;
+  }
 
   /// Después de "¡Listo!": empieza otra venta.
   void nuevaVenta() {
@@ -314,6 +344,8 @@ class PointOfSaleController extends GetxController
   /// Abre el escáner en modo continuo: cada código leído suma una unidad de
   /// su producto al carrito, hasta que se toca "Listo".
   Future<void> escanearAlCarrito() async {
+    await restaurarCarrito();
+    if (bloqueaEdicion) return;
     await Get.to<void>(
       () => EscanerCodigoView(
         titulo: 'Escanear productos',
@@ -325,6 +357,8 @@ class PointOfSaleController extends GetxController
 
   /// Devuelve el aviso que muestra el escáner tras cada lectura.
   Future<String?> agregarPorCodigo(String codigo) async {
+    await restaurarCarrito();
+    if (bloqueaEdicion) return null;
     if (isLoading || isProcessingPayment) {
       return 'Espera a que termine la operación';
     }
@@ -369,6 +403,7 @@ class PointOfSaleController extends GetxController
   /// primera vez que un producto cruza a negativo dentro de esta venta.
   Future<void> addProductToCart(Product product, {int quantity = 1}) async {
     await restaurarCarrito();
+    if (bloqueaEdicion) return;
     if (isClosed || quantity <= 0) return;
     // Agregar (o escanear) en "¡Listo!" empieza la venta siguiente.
     if (_etapa.value == EtapaVenta.listo) nuevaVenta();
@@ -379,6 +414,7 @@ class PointOfSaleController extends GetxController
     final nuevaCantidad = cantidadActual + quantity;
 
     if (!await _confirmarFaltante(product, nuevaCantidad)) return;
+    if (isClosed || bloqueaEdicion) return;
 
     if (existingIndex != -1) {
       _cartItems[existingIndex] =
@@ -399,6 +435,7 @@ class PointOfSaleController extends GetxController
   /// Actualizar cantidad de un item en el carrito
   Future<void> updateCartItemQuantity(String productId, int newQuantity) async {
     await restaurarCarrito();
+    if (bloqueaEdicion) return;
     if (isClosed) return;
     if (newQuantity <= 0) {
       removeFromCart(productId);
@@ -413,6 +450,7 @@ class PointOfSaleController extends GetxController
     if (product != null && !await _confirmarFaltante(product, newQuantity)) {
       return;
     }
+    if (isClosed || bloqueaEdicion) return;
 
     _cartItems[index] = _cartItems[index].copyWith(quantity: newQuantity);
     _calculateTotals();
@@ -453,6 +491,7 @@ class PointOfSaleController extends GetxController
 
   /// Remover producto del carrito
   void removeFromCart(String productId) {
+    if (bloqueaEdicion) return;
     _cartItems.removeWhere((item) => item.productId == productId);
     _faltantesConfirmados.remove(productId);
     _calculateTotals();
@@ -463,10 +502,15 @@ class PointOfSaleController extends GetxController
 
   /// Limpiar carrito
   void clearCart() {
+    if (bloqueaEdicion) return;
+    _limpiarCarrito();
+  }
+
+  void _limpiarCarrito({bool guardar = true}) {
     _cartItems.clear();
     _faltantesConfirmados.clear();
     _discountAmount.value = 0.0;
-    _calculateTotals();
+    _calculateTotals(guardar: guardar);
     _receivedAmount.value = 0.0;
     _changeAmount.value = 0.0;
     // Sin productos no hay cobro abierto.
@@ -475,20 +519,27 @@ class PointOfSaleController extends GetxController
 
   /// Calcular totales
   void _calculateTotals({bool guardar = true}) {
-    _totalAmount.value = _cartItems.fold(0.0, (sum, item) => sum + item.total);
-    _taxAmount.value = _totalAmount.value * _taxRate.value;
-    _finalAmount.value =
-        _totalAmount.value + _taxAmount.value - _discountAmount.value;
+    final subtotal =
+        _cartItems.fold(0, (suma, item) => suma + _centavos(item.total));
+    final impuesto = _centavos(subtotal / 100 * taxRate);
+    final descuento = _centavos(discountAmount);
+    _totalAmount.value = subtotal / 100;
+    _taxAmount.value = impuesto / 100;
+    _finalAmount.value = (subtotal + impuesto - descuento) / 100;
 
     // Recalcular cambio si hay monto recibido
     if (_receivedAmount.value > 0) {
-      _changeAmount.value = _receivedAmount.value - _finalAmount.value;
+      _changeAmount.value =
+          (_centavos(receivedAmount) - _centavos(finalAmount)) / 100;
     }
     if (guardar) guardarCarrito();
   }
 
+  static int _centavos(double monto) => (monto * 100).round();
+
   /// Establecer método de pago
   void setPaymentMethod(String method) {
+    if (bloqueaEdicion) return;
     _selectedPaymentMethod.value = method;
     // Reiniciar monto recibido/cambio: son específicos de un intento de pago
     // en efectivo, no deben sobrevivir al cambiar de método.
@@ -501,123 +552,141 @@ class PointOfSaleController extends GetxController
 
   /// Establecer monto recibido
   void setReceivedAmount(double amount) {
-    _receivedAmount.value = amount;
-    _changeAmount.value = amount - _finalAmount.value;
+    if (bloqueaEdicion || !amount.isFinite || amount < 0) return;
+    final recibido = _centavos(amount);
+    _receivedAmount.value = recibido / 100;
+    _changeAmount.value = (recibido - _centavos(finalAmount)) / 100;
   }
 
   /// Aplicar descuento
   void applyDiscount(double discount) {
-    _discountAmount.value = discount;
+    if (bloqueaEdicion || !discount.isFinite || discount < 0) return;
+    _discountAmount.value = _centavos(discount) / 100;
     _calculateTotals();
   }
 
   /// Configurar tasa de impuesto
   void setTaxRate(double rate) {
+    if (bloqueaEdicion || !rate.isFinite || rate < 0) return;
     _taxRate.value = rate;
     _calculateTotals();
   }
 
   /// Validar si se puede procesar la venta
   bool canProcessSale() {
-    if (_cartItems.isEmpty) return false;
+    if (_cartItems.isEmpty ||
+        !_finalAmount.value.isFinite ||
+        _finalAmount.value < 0 ||
+        !_receivedAmount.value.isFinite) {
+      return false;
+    }
     if (_selectedPaymentMethod.value == 'efectivo') {
-      return _receivedAmount.value >= _finalAmount.value;
+      return _centavos(receivedAmount) >= _centavos(finalAmount);
     }
     return true;
   }
 
-  /// Procesar venta
+  /// Guarda el intento antes de contactar al servidor. Si se pierde la
+  /// respuesta, se vuelve a enviar el mismo folio y los mismos importes.
   Future<bool> processSale() async {
     await restaurarCarrito();
-    if (isClosed || isProcessingPayment) return false;
-    if (!canProcessSale()) {
+    if (isClosed || isProcessingPayment || errorDeCarrito) return false;
+    final anterior = ventaPendiente;
+    if (anterior == null && !canProcessSale()) {
       SnackbarHelper.error(
-          'Error', 'No se puede procesar la venta. Verifique los datos.');
+          'Revisa la venta', 'Verifica los productos y el monto recibido.');
       return false;
     }
 
+    _isProcessingPayment.value = true;
     try {
-      _isProcessingPayment.value = true;
-
-      // Crear objeto de venta
-      final sale = Sale(
-        // No incluir clienteId para ventas directas de productos
-        clienteNombre: 'Venta Directa',
-        concepto: 'producto',
-        tipoMembresia: 'ninguna',
-        montoBase: _totalAmount.value,
-        montoFinal: _finalAmount.value,
-        metodoPago: _selectedPaymentMethod.value,
-        usuarioStaff: 'staff_user', // TODO: Obtener del contexto de usuario
-        descuento: _discountAmount.value,
-        fecha: DateTime.now(),
-        items: List.from(_cartItems),
-        // Nuevos campos para ventas de productos
-        impuestos: _taxAmount.value,
-        montoRecibido: _receivedAmount.value,
-        cambio: _changeAmount.value,
-        ventaTipo: 'producto',
-        subtotal: _totalAmount.value,
-        referenciaPago: referenciaParaGuardar,
-      );
-
-      // Procesar venta en el repositorio. Si falla, la espera ya lo dice
-      // (y deja reintentar); el carrito sigue como estaba.
-      final resultado = await EsperaGlobal.to.guardar(
-        () => _saleRepository.createSale(sale),
-        queHace: 'registrar la venta',
-        generico: 'La venta no se registró. Intenta de nuevo.',
-        siQuedoEnDuda: 'Puede que la venta sí se haya registrado. Revisa '
-            'Ingresos antes de volver a cobrar.',
-      );
-      if (resultado == null) return false;
-      final result = resultado.sale;
-
-      // El cobro salió bien pero algún stock no se movió: hay que avisarlo,
-      // porque el inventario queda mal y solo se arregla a mano.
-      if (result != null && resultado.stockFallido.isNotEmpty) {
+      final almacen = _carritoGuardado;
+      if (almacen == null && Get.isRegistered<TenantContextService>()) {
         SnackbarHelper.error(
-          'Revisa el inventario',
-          'La venta se registró, pero no se pudo descontar el stock de '
-              '${resultado.stockFallido.join(', ')}.',
-        );
-      }
-
-      if (result != null) {
-        // Lo cobrado se guarda antes de vaciar el carrito: "¡Listo!" muestra
-        // el total y el cambio.
-        _ultimaVenta.value = VentaTerminada(
-          total: _finalAmount.value,
-          metodo: _selectedPaymentMethod.value,
-          recibido: _receivedAmount.value,
-          cambio: _changeAmount.value > 0 ? _changeAmount.value : 0,
-          unidades: totalUnidades,
-        );
-
-        // Limpiar carrito y estado
-        clearCart();
-        _etapa.value = EtapaVenta.listo;
-        await guardarCarrito();
-        _selectedPaymentMethod.value = 'efectivo';
-        limpiarReferencia();
-
-        // Recargar productos para actualizar stock
-        await loadProducts();
-
-        // Refrescar datos de ingresos globalmente
-        IngresosController.refreshIngresosGlobally();
-
-        return true;
-      } else {
-        SnackbarHelper.error('Error', 'No se pudo procesar la venta');
+            'No se pudo abrir la caja', 'Vuelve a iniciar sesión.');
         return false;
       }
+      final candidata = anterior ??
+          Sale(
+            id: const Uuid().v4(),
+            clienteNombre: 'Venta Directa',
+            concepto: 'producto',
+            tipoMembresia: 'ninguna',
+            montoBase: totalAmount,
+            montoFinal: finalAmount,
+            metodoPago: selectedPaymentMethod,
+            usuarioStaff: '',
+            descuento: _centavos(discountAmount) / 100,
+            fecha: DateTime.now(),
+            items: List.of(_cartItems),
+            impuestos: taxAmount,
+            montoRecibido: receivedAmount,
+            cambio: changeAmount > 0 ? changeAmount : 0,
+            ventaTipo: 'producto',
+            subtotal: totalAmount,
+            referenciaPago: referenciaParaGuardar,
+          );
+      final solicitud = await almacen?.reservarVenta(candidata) ?? candidata;
+      if (isClosed) return false;
+      _ventaPendiente.value = solicitud;
+
+      final respuesta = await EsperaGlobal.to.guardar(
+        () => _saleRepository.createSale(solicitud),
+        queHace: 'confirmar la venta',
+        generico:
+            'No se pudo confirmar la venta. Vuelve a consultar el mismo cobro.',
+      );
+      if (respuesta == null || isClosed) return false;
+
+      final venta = respuesta.venta;
+      if (respuesta.estado == 'catalogo_cambio' ||
+          respuesta.estado == 'total_no_coincide') {
+        await almacen?.resolverVenta(solicitud.id!, cobrada: false);
+        if (isClosed) return false;
+        _ventaPendiente.value = null;
+        SnackbarHelper.error(
+          'Venta sin registrar',
+          respuesta.estado == 'catalogo_cambio'
+              ? 'El catálogo cambió. Actualiza y vuelve a agregar los productos al carrito.'
+              : 'El total cambió. Revisa el carrito y el monto recibido antes de volver a cobrar.',
+        );
+        return false;
+      }
+      if (respuesta.estado != 'ok' || venta == null) {
+        throw StateError('No llegó el recibo de la venta');
+      }
+
+      await almacen?.resolverVenta(solicitud.id!, cobrada: true);
+      if (isClosed) return false;
+      _ultimaVenta.value = VentaTerminada(
+        total: venta.montoFinal,
+        metodo: venta.metodoPago,
+        recibido: venta.montoRecibido,
+        cambio: venta.cambio,
+        unidades: venta.items.fold(0, (total, item) => total + item.quantity),
+      );
+      _limpiarCarrito(guardar: false);
+      _selectedPaymentMethod.value = 'efectivo';
+      limpiarReferencia();
+      _etapa.value = EtapaVenta.listo;
+      _ventaPendiente.value = null;
+
+      // Los fallos de refresco no cambian el resultado de un cobro confirmado.
+      IngresosController.refreshIngresosGlobally();
+      loadProducts(silencioso: true);
+      return true;
     } catch (e) {
-      AppLogger.error('PointOfSaleController', 'Error al procesar venta', e);
-      SnackbarHelper.error('Error', 'Error inesperado al procesar la venta');
+      AppLogger.error(
+          'PointOfSaleController', 'Error al confirmar la venta', e);
+      if (!isClosed) {
+        SnackbarHelper.error(
+          'No se pudo confirmar la venta',
+          'Vuelve a consultar el cobro antes de empezar otra venta.',
+        );
+      }
       return false;
     } finally {
-      _isProcessingPayment.value = false;
+      if (!isClosed) _isProcessingPayment.value = false;
     }
   }
 

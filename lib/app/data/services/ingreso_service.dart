@@ -1,6 +1,9 @@
 import '../models/ingreso_model.dart';
 import 'package:gymads/app/core/utils/app_logger.dart';
 import '../providers/ingreso_provider.dart';
+import 'supabase_service.dart';
+
+typedef ResultadoAbono = ({String estado, DateTime? vence, DateTime? pagado});
 
 /// Servicio para gestionar la lógica de ingresos
 class IngresoService {
@@ -9,48 +12,26 @@ class IngresoService {
   IngresoService({required IngresoProvider ingresoProvider})
       : _ingresoProvider = ingresoProvider;
 
-  /// Registra un abono. [monto] es solo el abono; [cuotaRegistro], la
-  /// inscripción de un cliente nuevo si se cobró. Van en el mismo ingreso,
-  /// desglosados: el total es la suma.
-  Future<bool> registrarAbono({
-    required String clienteId,
-    required String clienteNombre,
-    required double monto,
-    double cuotaRegistro = 0,
-    required String metodoPago,
-    required String descripcion,
-    required String usuarioStaff,
-    String? notas,
-    DateTime? periodoInicio,
-    DateTime? periodoFin,
-    String? referenciaPago,
-  }) async {
-    try {
-      final ingreso = IngresoModel(
-        clienteId: clienteId,
-        clienteNombre: clienteNombre,
-        concepto: 'abono',
-        tipoMembresia: descripcion, // Usamos este campo para la descripción del abono
-        montoBase: monto,
-        cuotaRegistro: cuotaRegistro,
-        descuento: 0.0,
-        montoFinal: monto + cuotaRegistro,
-        metodoPago: metodoPago,
-        fecha: DateTime.now(),
-        periodoInicio: periodoInicio,
-        periodoFin: periodoFin,
-        usuarioStaff: usuarioStaff,
-        notas: notas,
-        referenciaPago: referenciaPago,
-      );
-
-      AppLogger.info('IngresoService', 'Registrando abono');
-
-      return await _ingresoProvider.createIngreso(ingreso);
-    } catch (e) {
-      AppLogger.error('IngresoService', 'Error al registrar abono', e);
-      rethrow;
+  /// Registra la vigencia y su ingreso en la misma operación del servidor.
+  Future<ResultadoAbono> registrarAbono(Map<String, dynamic> solicitud,
+      {String? pin}) async {
+    final respuesta = await SupabaseService.client.rpc<Map<String, dynamic>>(
+      'registrar_abono',
+      params: {...solicitud, 'p_pin': pin},
+    );
+    final estado = respuesta['estado'] as String;
+    if (!const {
+      'ok', 'precios_cambiaron', 'cliente_no_disponible', 'pin_requerido',
+      'pin_incorrecto', 'demasiados_intentos', 'sin_codigo',
+    }.contains(estado)) {
+      throw const FormatException('Respuesta de abono desconocida');
     }
+    return (
+      estado: estado,
+      vence: estado == 'ok' ? DateTime.parse(respuesta['vence'] as String) : null,
+      pagado:
+          estado == 'ok' ? DateTime.parse(respuesta['pagado'] as String) : null,
+    );
   }
 
   /// Calcula y registra el ingreso por registro de nuevo cliente

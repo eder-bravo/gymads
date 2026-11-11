@@ -1,16 +1,20 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:gymads/app/core/permissions/staff_role.dart';
 import 'package:gymads/app/core/widgets/diseno_escritorio.dart';
 import 'package:gymads/app/data/models/abono_prices_model.dart';
 import 'package:gymads/app/data/models/ingreso_model.dart';
+import 'package:gymads/app/data/models/staff_profile_model.dart';
 import 'package:gymads/app/data/models/user_model.dart';
 import 'package:gymads/app/data/repositories/abono_prices_repository.dart';
 import 'package:gymads/app/data/repositories/codigo_abono_libre_repository.dart';
 import 'package:gymads/app/data/repositories/user_repository.dart';
 import 'package:gymads/app/data/services/ingreso_service.dart';
+import 'package:gymads/app/data/services/tenant_context_service.dart';
 import 'package:gymads/app/data/services/welcome_tour_service.dart';
 import 'package:gymads/app/modules/abonar/controllers/abonar_controller.dart';
 import 'package:gymads/app/modules/abonar/views/abonar_view.dart';
@@ -52,25 +56,41 @@ class _Precios extends Fake implements AbonoPricesRepository {
 /// Lo que se mandó a guardar como ingreso.
 class _Ingresos extends Fake implements IngresoService {
   final cobros = <({double monto, double cuotaRegistro})>[];
-  DateTime? ultimoFin;
+  final solicitudes = <Map<String, dynamic>>[];
+  DateTime vence = DateTime(2028);
+  bool perderRespuesta = false;
   @override
-  Future<bool> registrarAbono({
-    required String clienteId,
-    required String clienteNombre,
-    required double monto,
-    double cuotaRegistro = 0,
-    required String metodoPago,
-    required String descripcion,
-    required String usuarioStaff,
-    String? notas,
-    DateTime? periodoInicio,
-    DateTime? periodoFin,
-    String? referenciaPago,
-  }) async {
-    cobros.add((monto: monto, cuotaRegistro: cuotaRegistro));
-    ultimoFin = periodoFin;
-    return true;
+  Future<ResultadoAbono> registrarAbono(Map<String, dynamic> solicitud,
+      {String? pin}) async {
+    solicitudes.add(Map.of(solicitud));
+    if (perderRespuesta) throw TimeoutException('Respuesta perdida');
+    cobros.add((
+      monto:
+          (solicitud['p_precio'] as double) * (solicitud['p_cantidad'] as int),
+      cuotaRegistro: solicitud['p_inscripcion'] as double,
+    ));
+    return (estado: 'ok', vence: vence, pagado: DateTime.now());
   }
+}
+
+class _TenantAbono extends GetxService implements TenantContextService {
+  @override
+  final staffProfile = StaffProfileModel(
+    id: 'perfil',
+    userId: 'staff',
+    gymId: 'gym',
+    branchId: 'branch',
+    role: 'owner_admin',
+    isActive: true,
+    createdAt: DateTime(2026),
+    updatedAt: DateTime(2026),
+  );
+
+  @override
+  StaffRole get rol => StaffRole.ownerAdmin;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _Codigo extends CodigoAbonoLibreRepository {
@@ -220,6 +240,32 @@ void main() {
     expect(ingresos.cobros.single, (monto: 500.0, cuotaRegistro: 0.0));
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  testWidgets('recupera el intento y el monto originales al reabrir el cobro',
+      (tester) async {
+    Get.put<TenantContextService>(_TenantAbono());
+    final primero = abonar();
+    primero.ingresos.perderRespuesta = true;
+    await mostrar(tester, const Size(1280, 800));
+    primero.c.setPaymentMethod('transferencia');
+    primero.c.setReferenciaPago('folio de prueba');
+    await primero.c.procesarAbono();
+    expect(primero.c.isSuccess.value, isFalse);
+    final original = primero.ingresos.solicitudes.single;
+    expect(original.containsKey('p_pin'), isFalse);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await Get.delete<AbonarController>();
+    final segundo = abonar();
+    await mostrar(tester, const Size(1280, 800));
+    expect(find.text('Confirmar abono de \$700'), findsOneWidget);
+    segundo.c.cobrarInscripcion.value = false;
+    segundo.c.incrementDuration();
+    await segundo.c.procesarAbono();
+    expect(segundo.ingresos.solicitudes.single, original);
+    expect(segundo.c.isSuccess.value, isTrue);
+    expect(segundo.c.montoPendiente, isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   testWidgets('un cliente que ya pagó antes no paga inscripción',
       (tester) async {
     final (:c, :ingresos) =
@@ -232,17 +278,19 @@ void main() {
     expect(ingresos.cobros.single.cuotaRegistro, 0);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
-  testWidgets('renovar un mes vence el mismo día del mes siguiente',
+  testWidgets(
+      'la vista previa suma por calendario y el éxito usa la vigencia del servidor',
       (tester) async {
     // Vence el 6 de octubre del año que entra (aún vigente): un mes más
     // llega al 6 de noviembre, no 30 días después.
     final anio = DateTime.now().year + 1;
     final (:c, :ingresos) = abonar(vence: DateTime(anio, 10, 6, 9));
+    ingresos.vence = DateTime(anio, 11, 8, 9);
     await mostrar(tester, const Size(1280, 800));
     expect(find.textContaining('6 de noviembre'), findsOneWidget);
     await c.procesarAbono();
     await tester.pumpAndSettle();
-    expect(ingresos.ultimoFin, DateTime(anio, 11, 6, 9));
+    expect(c.selectedClient.value!.expirationDate, ingresos.vence);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('sin inscripción configurada no hay casilla', (tester) async {

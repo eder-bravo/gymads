@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:gymads/app/core/utils/app_logger.dart';
 import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:http/http.dart' as http;
@@ -60,6 +61,9 @@ class ImageCacheService {
       AppLogger.info('ImageCacheService', 'ImageCacheService: photoUrl vacía para usuario');
       return null;
     }
+    final storage = StorageService.instance;
+    final clave = storage.stableKey(photoUrl);
+    if (clave == null) return null;
     
     try {
       // Verificar que el servicio esté inicializado
@@ -70,7 +74,8 @@ class ImageCacheService {
       
       final targetSize = isThumbnail ? _thumbnailSize : _fullSize;
       final cacheDir = isThumbnail ? _thumbnailDir! : _fullSizeDir!;
-      final fileName = '${userId}_${targetSize}.jpg';
+      final ambito = sha256.convert(utf8.encode(clave));
+      final fileName = '${userId}_${targetSize}_$ambito.jpg';
       final cachedFile = File('${cacheDir.path}/$fileName');
       
       AppLogger.info('ImageCacheService', 'Archivo');
@@ -80,7 +85,7 @@ class ImageCacheService {
         final isValid = await _isCacheValid(cachedFile, photoUrl);
         if (isValid) {
           AppLogger.info('ImageCacheService', 'ImageCacheService: Imagen desde caché');
-          return cachedFile.path;
+          return storage.stableKey(photoUrl) == clave ? cachedFile.path : null;
         } else {
           // Caché obsoleto, eliminarlo
           await cachedFile.delete();
@@ -90,18 +95,14 @@ class ImageCacheService {
       
       // Descargar, optimizar y guardar en caché
       AppLogger.info('ImageCacheService', 'ImageCacheService: Descargando imagen');
-      final optimizedPath = await _downloadAndOptimizeImage(
-        userId, 
-        photoUrl, 
-        targetSize, 
-        isThumbnail
-      );
+      final optimizedPath =
+          await _downloadAndOptimizeImage(cachedFile, photoUrl, targetSize);
       
       if (optimizedPath != null && kDebugMode) {
         AppLogger.info('ImageCacheService', 'ImageCacheService: Imagen optimizada guardada');
       }
       
-      return optimizedPath;
+      return storage.stableKey(photoUrl) == clave ? optimizedPath : null;
       
     } catch (e) {
       AppLogger.error('ImageCacheService', 'ImageCacheService ERROR para usuario', e);
@@ -110,14 +111,13 @@ class ImageCacheService {
   }
   
   /// Descargar imagen desde Supabase y optimizarla
-  Future<String?> _downloadAndOptimizeImage(String userId, String photoUrl, int targetSize, bool isThumbnail) async {
+  Future<String?> _downloadAndOptimizeImage(
+      File cachedFile, String photoUrl, int targetSize) async {
     try {
       AppLogger.info('ImageCacheService', 'Descargando imagen');
 
-      // Bucket privado: resolver una URL firmada antes de descargar.
-      // Si no se puede firmar (p. ej. path externo), usar el valor tal cual.
-      final downloadUrl =
-          await StorageService.instance.signedUrl(photoUrl) ?? photoUrl;
+      final downloadUrl = await StorageService.instance.signedUrl(photoUrl);
+      if (downloadUrl == null) return null;
 
       // Descargar imagen desde Supabase
       final response = await http.get(Uri.parse(downloadUrl));
@@ -145,10 +145,6 @@ class ImageCacheService {
       final jpegBytes = img.encodeJpg(resizedImage, quality: _jpegQuality);
       
       // Guardar en caché
-      final cacheDir = isThumbnail ? _thumbnailDir! : _fullSizeDir!;
-      final fileName = '${userId}_$targetSize.jpg';
-      final cachedFile = File('${cacheDir.path}/$fileName');
-      
       await cachedFile.writeAsBytes(jpegBytes);
       
       // Guardar metadatos para validación futura

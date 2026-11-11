@@ -6,15 +6,18 @@ import '../../../data/models/product_model.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../core/widgets/tour_step.dart';
 import '../../../core/widgets/cabecera_con_lista.dart';
+import '../../../core/widgets/centrado_desplazable.dart';
 import '../../../core/widgets/refrescable.dart';
 import '../../../core/widgets/escaner_automatico.dart';
 import '../../../core/utils/plataforma_app.dart';
 import '../../../global_widgets/app_header.dart';
 import 'package:gymads/app/core/widgets/formulario.dart';
 import '../widgets/ficha_producto.dart';
+import '../widgets/venta_pendiente.dart';
 import 'mostrador_view.dart';
 import 'pasos/pantalla_de_paso.dart';
 import 'pasos/paso_revisar_view.dart';
+import 'pasos/venta_lista_view.dart';
 
 /// Vender. En escritorio y tableta, el mostrador de dos paneles
 /// ([MostradorView]); en el teléfono, el cobro por pasos, cada uno en su
@@ -53,9 +56,45 @@ class PointOfSaleView extends GetView<PointOfSaleController> {
         ],
       ),
       body: SafeArea(
-        child: PlataformaApp.pantallaGrande
-            ? const MostradorView()
-            : _productosDelTelefono(context),
+        child: Obx(() {
+          if (controller.revisandoCarrito) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (controller.errorDeCarrito) {
+            return CentradoDesplazable(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                children: [
+                  const Text('No se pudo revisar si hay una venta pendiente.'),
+                  const SizedBox(height: 16),
+                  BotonGuardar(
+                    texto: 'Revisar de nuevo',
+                    onPressed: controller.reintentarLeerCarrito,
+                  ),
+                ],
+              ),
+            );
+          }
+          final pendiente = controller.ventaPendiente;
+          if (pendiente != null) {
+            return VistaVentaPendiente(
+              venta: pendiente,
+              consultando: controller.isProcessingPayment,
+              onConsultar: () async {
+                final cobrada = await controller.processSale();
+                if (cobrada &&
+                    context.mounted &&
+                    !PlataformaApp.pantallaGrande) {
+                  Get.to<void>(() => const VentaListaView(),
+                      routeName: rutaLista);
+                }
+              },
+            );
+          }
+          return PlataformaApp.pantallaGrande
+              ? const MostradorView()
+              : _productosDelTelefono(context);
+        }),
       ),
     );
     return PlataformaApp.lectorDeTeclado
@@ -64,7 +103,8 @@ class PointOfSaleView extends GetView<PointOfSaleController> {
             // lectura empieza la venta siguiente); al cobrar, no.
             habilitado: () =>
                 !controller.isLoading &&
-                !controller.isProcessingPayment &&
+                !controller.revisandoCarrito &&
+                !controller.bloqueaEdicion &&
                 controller.etapa != EtapaVenta.cobro,
             alLeer: controller.agregarPorCodigo,
             codigoRegistrado: (codigo) =>
@@ -81,7 +121,7 @@ class PointOfSaleView extends GetView<PointOfSaleController> {
       controller.irACobrar();
       return;
     }
-    if (controller.cartItems.isEmpty) return;
+    if (controller.bloqueaEdicion || controller.cartItems.isEmpty) return;
     Get.to<void>(() => const PasoRevisarView(), routeName: rutaRevisar);
   }
 

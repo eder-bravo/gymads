@@ -27,14 +27,10 @@ Deno.serve(async (req) => {
   } catch {
     return new Response("Cuerpo inválido", { status: 400 });
   }
-  // Solo fotos de clientes: `users/<archivo>`. Nada de subcarpetas raras ni de
-  // salirse de esa carpeta.
-  const validas = Array.isArray(rutas)
-    ? rutas.filter((r): r is string =>
-      typeof r === "string" && /^users\/[^/]+$/.test(r) &&
-      !r.endsWith(".emptyFolderPlaceholder"))
+  const solicitadas = Array.isArray(rutas)
+    ? rutas.filter((r): r is string => typeof r === "string")
     : [];
-  if (validas.length === 0) {
+  if (solicitadas.length === 0) {
     return Response.json({ borradas: 0 });
   }
 
@@ -42,6 +38,19 @@ Deno.serve(async (req) => {
     Deno.env.get("SUPABASE_URL")!,
     Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
   );
+
+  // Una ruta del mensaje puede venir de un disparador anterior. Solo la BD
+  // puede confirmar que el archivo se retiró y ya no se puede reasignar.
+  const { data: validas, error: errorValidacion } = await supabase.rpc(
+    "fotos_retiradas_para_borrar",
+    { p_rutas: solicitadas },
+  );
+  if (errorValidacion || !Array.isArray(validas)) {
+    console.error("No se pudo verificar el retiro de las fotos");
+    return Response.json({ error: "No se pudo verificar el retiro" }, {
+      status: 500,
+    });
+  }
 
   let borradas = 0;
   for (let i = 0; i < validas.length; i += 100) {

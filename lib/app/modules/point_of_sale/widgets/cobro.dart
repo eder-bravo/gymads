@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:gymads/app/core/utils/plataforma_app.dart';
+import 'package:gymads/app/core/widgets/formulario.dart';
 import 'package:gymads/app/core/widgets/metodo_de_pago.dart';
 import 'package:gymads/app/core/utils/referencia_de_pago.dart';
 
@@ -100,12 +101,7 @@ class _CampoEfectivoState extends State<CampoEfectivo> {
                 color: c.textHint, fontSize: 18, fontWeight: FontWeight.normal),
             contentPadding:
                 const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            prefixText: '\$ ',
-            prefixStyle: TextStyle(
-              color: c.titleColor,
-              fontSize: 24,
-              fontWeight: FontWeight.bold,
-            ),
+            prefixIcon: SignoDePeso(color: c.titleColor, tamano: 24),
           ),
           onChanged: (valor) =>
               controller.setReceivedAmount(double.tryParse(valor) ?? 0),

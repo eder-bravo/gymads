@@ -179,12 +179,10 @@ class _ProductFormViewState extends State<ProductFormView> {
                       decoration: InputDecoration(
                         labelText: 'Precio de venta *',
                         hintText: '0.00',
-                        prefixIcon: const Icon(Icons.monetization_on),
-                        prefixText: '\$ ',
-                        prefixStyle: const TextStyle(
+                        prefixIcon: const SignoDePeso(
+                            icono: Icons.monetization_on,
                             color: AppColors.accent,
-                            fontSize: 22,
-                            fontWeight: FontWeight.bold),
+                            tamano: 22),
                         helperText: 'Precio unitario en MXN',
                         helperStyle: TextStyle(
                             fontSize: legible(11), color: c.textSecondary),
@@ -273,9 +271,18 @@ class _ProductFormViewState extends State<ProductFormView> {
                           labelText: 'Cantidad disponible *',
                           hintText: '0',
                           prefixIcon: const Icon(Icons.inventory),
-                          suffixText: 'unidades',
-                          suffixStyle:
-                              TextStyle(color: c.textSecondary, fontSize: 14),
+                          // En suffixIcon queda a la vista aunque esté vacío.
+                          suffixIcon: Padding(
+                            padding:
+                                const EdgeInsetsDirectional.only(end: 14),
+                            child: Align(
+                              widthFactor: 1,
+                              heightFactor: 1,
+                              child: Text('unidades',
+                                  style: TextStyle(
+                                      color: c.textSecondary, fontSize: 14)),
+                            ),
+                          ),
                           helperText: 'Unidades en existencia',
                           helperStyle: TextStyle(
                               fontSize: legible(11), color: c.textSecondary),

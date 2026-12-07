@@ -133,11 +133,33 @@ void main() {
       await tester.tap(find.text('Ir a cobrar'));
       await tester.pumpAndSettle();
       expect(find.text('Paso 3 de 4'), findsOneWidget);
+      // Elegir el método no avanza: solo "Continuar".
+      await tester.tap(find.text('Tarjeta de débito'));
+      await tester.pumpAndSettle();
+      expect(find.text('Paso 3 de 4'), findsOneWidget);
+      expect(venta.selectedPaymentMethod, 'tarjeta_debito');
       await tester.tap(find.text('Efectivo'));
+      await tester.pumpAndSettle();
+      expect(find.text('Paso 3 de 4'), findsOneWidget);
+      await tester.tap(find.text('Continuar'));
       await tester.pumpAndSettle();
       expect(find.text('Paso 4 de 4'), findsOneWidget);
       expect(find.text('¿Con cuánto paga?'), findsOneWidget);
       expect(find.text('Escribe con cuánto paga'), findsOneWidget);
+      // El "$" se ve aunque el campo esté vacío y sin tocar.
+      expect(
+          find.descendant(
+              of: find.byType(TextField), matching: find.text('\$')),
+          findsOneWidget);
+
+      // Atrás al paso 3 y "Continuar" sigue con el método ya elegido.
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Paso 3 de 4'), findsOneWidget);
+      await tester.tap(find.text('Continuar'));
+      await tester.pumpAndSettle();
+      expect(find.text('Paso 4 de 4'), findsOneWidget);
+      expect(find.text('¿Con cuánto paga?'), findsOneWidget);
 
       // $55: con un billete de $100 le tocan $45 de cambio.
       await tester.tap(find.text('\$100.00'));
@@ -170,6 +192,7 @@ void main() {
       'Continuar',
       'Ir a cobrar',
       'Efectivo',
+      'Continuar',
       '\$20.00',
       'Cobrar \$15.00',
     ]) {
@@ -196,6 +219,7 @@ void main() {
     await tester.tap(find.text('Ir a cobrar'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Tarjeta de débito'));
+    await tester.tap(find.text('Continuar'));
     await tester.pumpAndSettle();
     expect(find.text('Folio del pago'), findsOneWidget);
     await tester.tap(find.text('Cobrar \$25.00'));
@@ -214,6 +238,9 @@ void main() {
     await tester.tap(find.text('Ir a cobrar'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Efectivo'));
+    await tester.pumpAndSettle();
+    expect(find.text('Continuar').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Continuar'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Exacto'));
     await tester.pumpAndSettle();

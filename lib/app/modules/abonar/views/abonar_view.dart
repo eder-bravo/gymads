@@ -774,12 +774,8 @@ class AbonarView extends GetView<AbonarController> {
             decoration: InputDecoration(
               labelText:
                   'Precio por ${periodoEnPalabras(1, controller.durationType.value).substring(2)}',
-              prefixText: '\$ ',
-              prefixStyle: const TextStyle(
-                color: AppColors.accent,
-                fontSize: 24,
-                fontWeight: FontWeight.bold,
-              ),
+              prefixIcon:
+                  const SignoDePeso(color: AppColors.accent, tamano: 24),
             ),
           ),
           if (controller.durationValue.value > 0 &&

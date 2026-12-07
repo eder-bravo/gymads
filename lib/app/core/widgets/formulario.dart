@@ -362,3 +362,43 @@ class NotaObligatorio extends StatelessWidget {
     );
   }
 }
+
+/// El "$" de un campo de dinero, siempre a la vista. Va en `prefixIcon`:
+/// `prefixText` se oculta mientras el campo está vacío y sin foco. Con
+/// [icono], el ícono va antes del signo.
+class SignoDePeso extends StatelessWidget {
+  const SignoDePeso({
+    super.key,
+    required this.color,
+    required this.tamano,
+    this.icono,
+  });
+
+  final Color color;
+  final double tamano;
+  final IconData? icono;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(start: 14, end: 8),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icono != null) ...[
+            Icon(icono, size: 22),
+            const SizedBox(width: 10),
+          ],
+          Text(
+            '\$',
+            style: TextStyle(
+              color: color,
+              fontSize: tamano,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -9,17 +9,9 @@ import 'supabase/supabase_storage_provider.dart';
 class StorageProvider {
   final SupabaseStorageProvider _provider = SupabaseStorageProvider();
 
-  /// Sube una foto y devuelve la ruta privada o null si hubo error.
-  Future<String?> uploadUserPhoto(File photoFile) async {
-    try {
-      AppLogger.info('StorageProvider',
-          'Iniciando proceso de subida de foto desde StorageProvider');
-
-      return await _provider.uploadUserPhoto(photoFile);
-    } catch (e) {
-      AppLogger.error(
-          'StorageProvider', 'Error en StorageProvider.uploadUserPhoto', e);
-      return null;
-    }
+  /// Sube una foto y devuelve su ruta privada.
+  Future<String> uploadUserPhoto(File photoFile) {
+    AppLogger.info('StorageProvider', 'Subiendo foto de cliente');
+    return _provider.uploadUserPhoto(photoFile);
   }
 }

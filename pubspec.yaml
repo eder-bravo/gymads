@@ -98,7 +98,9 @@ flutter:
   uses-material-design: true
 
   assets:
-    - .env
+    - path: .env
+      transformers:
+        - package: 'gymads:filtrar_env_publico'
     - assets/
     - assets/icons/
     - assets/images/

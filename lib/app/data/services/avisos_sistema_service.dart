@@ -7,7 +7,18 @@ import 'package:gymads/app/core/utils/app_logger.dart';
 import 'permisos_escritorio.dart';
 
 /// Qué pasó con una tarjeta en el lector.
-enum ResultadoPase { entrada, salida, vencida, inactiva, noRegistrada }
+enum ResultadoPase {
+  entrada,
+  salida,
+  vencida,
+  inactiva,
+  noRegistrada,
+  registroSinConfirmar,
+}
+
+const tituloRegistroSinConfirmar = 'Acceso sin confirmar';
+const mensajeRegistroSinConfirmar =
+    'No se pudo confirmar el registro. Espera unos segundos y vuelve a pasar la tarjeta.';
 
 /// Título y texto de la notificación de un pase.
 ///
@@ -32,6 +43,11 @@ enum ResultadoPase { entrada, salida, vencida, inactiva, noRegistrada }
       return (
         titulo: 'Tarjeta no registrada',
         cuerpo: 'Regístrala en Clientes para darle acceso',
+      );
+    case ResultadoPase.registroSinConfirmar:
+      return (
+        titulo: tituloRegistroSinConfirmar,
+        cuerpo: mensajeRegistroSinConfirmar,
       );
   }
 }

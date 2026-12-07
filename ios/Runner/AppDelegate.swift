@@ -25,6 +25,37 @@ import UIKit
         name: "gymone/ventana", binaryMessenger: registrar.messenger())
     }
 
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "FotoDeCliente") {
+      let canal = FlutterMethodChannel(
+        name: "gymone/fotos", binaryMessenger: registrar.messenger())
+      canal.setMethodCallHandler { llamada, responder in
+        guard llamada.method == "preparar" else {
+          responder(FlutterMethodNotImplemented)
+          return
+        }
+        guard let argumentos = llamada.arguments as? [String: Any],
+          let ruta = argumentos["ruta"] as? String,
+          let ladoMaximo = argumentos["ladoMaximo"] as? Int,
+          let calidad = argumentos["calidad"] as? Double
+        else {
+          responder(FlutterError(code: "argumentos_invalidos", message: nil, details: nil))
+          return
+        }
+
+        DispatchQueue.global(qos: .userInitiated).async {
+          let jpeg = FotoDeCliente.jpeg(
+            archivo: URL(fileURLWithPath: ruta), ladoMaximo: ladoMaximo, calidad: calidad)
+          DispatchQueue.main.async {
+            if let jpeg = jpeg {
+              responder(FlutterStandardTypedData(bytes: jpeg))
+            } else {
+              responder(FlutterError(code: "foto_ilegible", message: nil, details: nil))
+            }
+          }
+        }
+      }
+    }
+
     // Pantalla "Permisos de la app" (lib/app/data/services/permisos_app.dart).
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "PermisoRedLocal") {
       let canal = FlutterMethodChannel(

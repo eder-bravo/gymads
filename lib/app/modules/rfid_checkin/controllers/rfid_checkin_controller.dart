@@ -11,6 +11,7 @@ import '../../../data/services/audio_service.dart';
 import '../../../data/services/image_cache_service.dart';
 import '../../../data/services/storage_service.dart';
 import '../../../data/services/access_log_service.dart';
+import '../../../data/services/avisos_sistema_service.dart';
 import '../../../data/config/rfid_config.dart';
 import '../../../core/utils/auth_utils.dart';
 import '../../../data/services/gym_settings_service.dart';
@@ -286,64 +287,37 @@ class RfidCheckinController extends GetxController
         // Enviar estado al ESP32 para LEDs rojos
         _sendMembershipStatusToESP32(
             rfidCode, membershipStatus, user.name, 'denied', 'rfid');
-      } else if (user.daysRemaining <= RfidConfig.expiringWarningDays) {
-        // Membresía por vencer
-        membershipStatus = RfidConfig.membershipExpiring;
+      } else {
+        final vencePronto =
+            user.daysRemaining <= RfidConfig.expiringWarningDays;
+        membershipStatus = vencePronto
+            ? RfidConfig.membershipExpiring
+            : RfidConfig.membershipActive;
 
-        // Actualizar datos para mostrar
-        userName.value = user.name;
-        daysLeft.value = user.daysRemaining;
-        userPhotoUrl.value = user.photoUrl ?? '';
-        expirationDate.value = user.expirationDate;
-
-        // El tipo lo decide el servicio: con salidas activas, el segundo pase
-        // del día es una salida.
-        final accessType =
-            await _registerAccessInSupabase(user, 'rfid') ?? 'entrada';
-        esSalida.value = accessType == 'salida';
-
-        // Reproducir sonido y mostrar el mensaje que corresponda
-        AudioService.playWelcomeSound();
-        successMessage.value = esSalida.value
-            ? '¡Hasta pronto! Tu membresía vence pronto'
-            : '¡Bienvenido(a)! Tu membresía vence pronto';
-
-        // Mostrar diálogo de bienvenida
-        isShowingDialog.value = true;
-
-        // Cerrar la pantalla de bienvenida después de 3 segundos
-        Future.delayed(const Duration(seconds: 3), () {
+        final String accessType;
+        try {
+          accessType = await _registerAccessInSupabase(user) ?? 'entrada';
+        } catch (e) {
+          AppLogger.error('RfidCheckinController', 'Error registrando acceso', e);
           isShowingDialog.value = false;
-        });
-
-        // Registrar también en el modelo del usuario (para compatibilidad)
-        if (user.id != null) {
-          _registerAccessInBackground(user);
+          errorMessage.value = mensajeRegistroSinConfirmar;
+          AudioService.playDeniedSound();
+          return;
         }
 
-        // Enviar estado de membresía al ESP32 para control de LEDs EN SEGUNDO PLANO
-        _sendMembershipStatusToESP32(
-            rfidCode, membershipStatus, user.name, accessType, 'rfid');
-      } else {
-        // Membresía activa
-        membershipStatus = RfidConfig.membershipActive;
-
         // Actualizar datos para mostrar
         userName.value = user.name;
         daysLeft.value = user.daysRemaining;
         userPhotoUrl.value = user.photoUrl ?? '';
         expirationDate.value = user.expirationDate;
 
-        // El tipo lo decide el servicio: con salidas activas, el segundo pase
-        // del día es una salida.
-        final accessType =
-            await _registerAccessInSupabase(user, 'rfid') ?? 'entrada';
         esSalida.value = accessType == 'salida';
 
         // Reproducir sonido y mostrar el mensaje que corresponda
         AudioService.playWelcomeSound();
+        final saludo = esSalida.value ? '¡Hasta pronto!' : '¡Bienvenido(a)!';
         successMessage.value =
-            esSalida.value ? '¡Hasta pronto!' : '¡Bienvenido(a)!';
+            vencePronto ? '$saludo Tu membresía vence pronto' : saludo;
 
         // Mostrar diálogo de bienvenida
         isShowingDialog.value = true;
@@ -484,47 +458,21 @@ class RfidCheckinController extends GetxController
     }
   }
 
-  // Registrar acceso en Supabase con tabla access_logs
-  //
-  // Devuelve el tipo que se registró ('entrada' o 'salida'), o null si no se
-  // registró nada. Quien llama lo usa para saludar o despedir.
-  Future<String?> _registerAccessInSupabase(
-      UserModel user, String method) async {
-    try {
-      if (user.id == null) {
-        AppLogger.error('RfidCheckinController',
-            'No se puede registrar acceso: ID de usuario nulo');
-        return null;
-      }
-
-      // Salvaguarda: nunca registrar entrada de una membresía inactiva o vencida
-      if (!user.isActive || user.daysRemaining <= 0) {
-        AppLogger.error('RfidCheckinController',
-            'Registro de acceso bloqueado (membresía no válida)');
-        return null;
-      }
-
-      final staffUser = AuthUtils.getStaffIdentifier();
-      final ajustes = await GymSettingsService.current();
-
-      final tipo = await AccessLogService.registerAccess(
-        userId: user.id!,
-        userName: user.name,
-        userNumber: user.userNumber,
-        method: method,
-        staffUser: staffUser,
-        registrarSalidas: ajustes.registrarSalidas,
-      );
-
-      if (tipo == null) {
-        AppLogger.info('RfidCheckinController',
-            'No se registró el acceso: ya estaba marcado');
-      }
-      return tipo;
-    } catch (e) {
-      AppLogger.error('RfidCheckinController',
-          'Excepción al registrar acceso en Supabase', e);
-      return null;
+  Future<String?> _registerAccessInSupabase(UserModel user) async {
+    final userId = user.id;
+    if (userId == null || userId.isEmpty) {
+      throw StateError('No se puede registrar un acceso sin ID de cliente');
     }
+
+    final staffUser = AuthUtils.getStaffIdentifier();
+    final ajustes = await GymSettingsService.current();
+    return AccessLogService.registerAccess(
+      userId: userId,
+      userName: user.name,
+      userNumber: user.userNumber,
+      method: 'rfid',
+      staffUser: staffUser,
+      registrarSalidas: ajustes.registrarSalidas,
+    );
   }
 }

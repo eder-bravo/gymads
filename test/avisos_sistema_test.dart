@@ -34,6 +34,12 @@ void main() {
       expect('${a.titulo} ${a.cuerpo}', isNot(contains('EA7F8005')));
     });
 
+    test('fallo de registro pide volver a presentar la tarjeta', () {
+      final aviso = avisoDePase(ResultadoPase.registroSinConfirmar);
+      expect(aviso.titulo, 'Acceso sin confirmar');
+      expect(aviso.cuerpo, contains('vuelve a pasar la tarjeta'));
+    });
+
     test('sin nombre no queda un hueco', () {
       expect(avisoDePase(ResultadoPase.entrada, nombre: '  ').titulo,
           'Cliente entró');

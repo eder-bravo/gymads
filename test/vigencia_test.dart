@@ -14,6 +14,28 @@ UserModel _cliente({DateTime? vence, bool activo = true}) => UserModel(
 void main() {
   final hoy = DateTime(2026, 10, 1, 10);
 
+  group('Días restantes de la membresía cargada para el lector', () {
+    UserModel clienteQueVenceEn(Duration plazo) => UserModel.fromJson({
+          'expiration_date':
+              DateTime.now().add(plazo).toUtc().toIso8601String(),
+          'is_active': true,
+        });
+
+    test('sigue vigente cuando vence dentro de media hora', () {
+      expect(clienteQueVenceEn(const Duration(minutes: 30)).daysRemaining, 1);
+    });
+
+    test('redondea un día y media hora a dos días', () {
+      expect(
+          clienteQueVenceEn(const Duration(days: 1, minutes: 30)).daysRemaining,
+          2);
+    });
+
+    test('queda en cero al pasar la hora de vencimiento', () {
+      expect(clienteQueVenceEn(const Duration(minutes: -1)).daysRemaining, 0);
+    });
+  });
+
   group('fechaLarga', () {
     test('día y mes en palabras', () {
       expect(fechaLarga(DateTime(2026, 12, 15), hoy: hoy), '15 de diciembre');

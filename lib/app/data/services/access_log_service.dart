@@ -19,8 +19,9 @@ class AccessLogService {
   /// Una vez registrada la salida, el resto de pases de esa jornada se
   /// ignoran: nunca se vuelve a alternar hacia otra entrada.
   ///
-  /// Devuelve el tipo registrado ('entrada' o 'salida'), o null si no se
-  /// registró nada — porque ya estaba marcado o por un fallo.
+  /// Devuelve el tipo registrado ('entrada' o 'salida'), o null si la
+  /// jornada ya tenía la marca correspondiente. Si el registro falla,
+  /// propaga el error para que el lector pueda pedir un reintento.
   static Future<String?> registerAccess({
     required String userId,
     required String userName,
@@ -87,7 +88,18 @@ class AccessLogService {
         'access_time': now.toIso8601String(),
       });
 
-      await _supabase.from('access_logs').insert(accessData).select();
+      try {
+        await _supabase.from('access_logs').insert(accessData).select();
+      } on PostgrestException catch (e) {
+        if (e.code != '23505') rethrow;
+        // Otra terminal pudo insertar la marca después de nuestra consulta.
+        final actual = await _ultimoAccesoDelDia(userId, startOfDay, endOfDay);
+        if (actual != null &&
+            (accessType == 'entrada' || actual.accessType == 'salida')) {
+          return null;
+        }
+        rethrow;
+      }
 
       AppLogger.info('AccessLogService', 'Acceso registrado exitosamente');
       return accessType;
@@ -97,7 +109,7 @@ class AccessLogService {
         AppLogger.error(
             'AccessLogService', 'Código de error de base de datos: ${e.code}');
       }
-      return null;
+      rethrow;
     }
   }
 

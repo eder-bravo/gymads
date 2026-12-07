@@ -251,7 +251,7 @@ class BackgroundRfidService extends GetxService {
                     fontSize: 14,
                     fontWeight: FontWeight.w500,
                   ),
-                  maxLines: 1,
+                  maxLines: isError ? 3 : 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -771,6 +771,22 @@ class BackgroundRfidService extends GetxService {
   /// Manejar usuario activo
   Future<void> _handleActiveUser(
       UserModel user, String uid, DateTime cuando) async {
+    final String accessType;
+    try {
+      // Una marca ya registrada permite saludar sin crear otro registro.
+      accessType = await _registerAccess(user, cuando) ?? 'entrada';
+    } catch (e) {
+      AppLogger.error('BackgroundRfidService', 'Error registrando acceso', e);
+      cerrarAviso();
+      if (_appEnSegundoPlano) {
+        unawaited(AvisosSistema.mostrarPase(ResultadoPase.registroSinConfirmar));
+      } else {
+        AudioService.playDeniedSound();
+        _showSnackbarSafe(tituloRegistroSinConfirmar, mensajeRegistroSinConfirmar,
+            isError: true, duracion: const Duration(seconds: 5));
+      }
+      return;
+    }
     AppLogger.info('BackgroundRfidService', 'Acceso autorizado');
 
     currentUser.value = user;
@@ -783,9 +799,6 @@ class BackgroundRfidService extends GetxService {
       membershipStatus = 'active';
     }
 
-    // El registro puede ignorarse porque el acceso de hoy ya existe. Eso no
-    // impide mostrar la bienvenida: solo evita crear otra fila en Supabase.
-    final accessType = await _registerAccess(user, cuando) ?? 'entrada';
     lastAccessWasExit.value = accessType == 'salida';
 
     final segundoPlano = _appEnSegundoPlano;
@@ -844,42 +857,27 @@ class BackgroundRfidService extends GetxService {
   /// Registra el acceso (a la hora del pase, [cuando]) y devuelve el tipo
   /// realmente insertado.
   Future<String?> _registerAccess(UserModel user, DateTime cuando) async {
-    try {
-      if (user.id == null) return null;
-
-      // Salvaguarda: nunca registrar entrada de una membresía inactiva o vencida
-      if (!user.isActive || user.daysRemaining <= 0) {
-        AppLogger.error('BackgroundRfidService',
-            'Registro de acceso bloqueado (membresía no válida)');
-        return null;
-      }
-
-      final staffUser = AuthUtils.getStaffIdentifier();
-
-      // El servicio decide si toca entrada o salida según lo que tenga
-      // configurado el gimnasio. Con límite: la bienvenida no espera a un
-      // internet colgado (el registro puede llegar después).
-      final tipo = await () async {
-        final ajustes = await GymSettingsService.current();
-        return AccessLogService.registerAccess(
-          userId: user.id!,
-          userName: user.name,
-          userNumber: user.userNumber,
-          method: 'rfid_background',
-          staffUser: staffUser,
-          registrarSalidas: ajustes.registrarSalidas,
-          cuando: cuando,
-        );
-      }()
-          .timeout(_limiteInternet);
-
-      AppLogger.info('BackgroundRfidService',
-          tipo == null ? 'Acceso no registrado' : 'Acceso registrado: $tipo');
-      return tipo;
-    } catch (e) {
-      AppLogger.error('BackgroundRfidService', 'Error registrando acceso', e);
-      return null;
+    final userId = user.id;
+    if (userId == null || userId.isEmpty) {
+      throw StateError('No se puede registrar un acceso sin ID de cliente');
     }
+    if (!user.isActive || user.daysRemaining <= 0) {
+      throw StateError('No se puede registrar un acceso sin membresía vigente');
+    }
+
+    final staffUser = AuthUtils.getStaffIdentifier();
+    return (() async {
+      final ajustes = await GymSettingsService.current();
+      return AccessLogService.registerAccess(
+        userId: userId,
+        userName: user.name,
+        userNumber: user.userNumber,
+        method: 'rfid_background',
+        staffUser: staffUser,
+        registrarSalidas: ajustes.registrarSalidas,
+        cuando: cuando,
+      );
+    })().timeout(_limiteInternet);
   }
 
   @override

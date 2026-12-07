@@ -33,6 +33,7 @@ import 'package:gymads/app/modules/inventario/controllers/inventario_controller.
 import 'package:gymads/app/modules/inventario/views/inventario_view.dart';
 import 'package:gymads/app/modules/point_of_sale/controllers/point_of_sale_controller.dart';
 import 'package:gymads/app/modules/point_of_sale/views/point_of_sale_view.dart';
+import 'package:gymads/app/modules/point_of_sale/widgets/ficha_producto.dart';
 import 'package:gymads/app/modules/point_of_sale/widgets/lista_carrito.dart';
 import 'package:gymads/core/theme/app_theme.dart';
 
@@ -514,7 +515,7 @@ void main() {
       expect(controller.totalUnidades, 1);
       expect(tester.takeException(), isNull);
     }
-    // El lector sigue capturando después de cambiar entre carrito lateral e inferior.
+    // El lector sigue capturando al cambiar el tamaño de la ventana.
     for (final caracter in '12345678900'.split('')) {
       await tester.sendKeyEvent(
           LogicalKeyboardKey.findKeyByKeyId(caracter.codeUnitAt(0))!,
@@ -526,12 +527,13 @@ void main() {
     expect(controller.totalUnidades, 2);
     // Se agrega desde los productos: la venta ya no tiene +.
     expect(find.byTooltip('Uno más'), findsNothing);
-    await tester.tap(find.text('Agua natural 1 L').last);
+    await tester.tap(find.byWidgetPredicate((widget) =>
+        widget is FichaProducto &&
+        widget.producto.id == controller.availableProducts.first.id));
     await tester.pumpAndSettle();
     expect(controller.totalUnidades, 3);
-    // Cobrar no abre otra ventana: la derecha pasa a "¿Cómo paga?" y la
-    // venta queda a la izquierda, ya sin botones para cambiarla.
-    await tester.tap(find.textContaining('Cobrar \$'));
+    // El panel principal pasa a "¿Cómo paga?" y el ticket queda a la derecha.
+    await tester.tap(find.text('Ir a cobrar'));
     await tester.pumpAndSettle();
     expect(find.text('¿Cómo paga?'), findsOneWidget);
     expect(find.byType(ListaCarrito), findsOneWidget);
@@ -584,10 +586,10 @@ void main() {
     // Desde la ventana amplia hasta el mínimo que permite el sistema.
     for (final size in [const Size(1480, 800), VentanaEscritorio.minimo]) {
       await _tamano(tester, size);
-      expect(find.textContaining('Cobrar \$').hitTestable(), findsOneWidget);
+      expect(find.text('Ir a cobrar').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     }
-    await tester.tap(find.textContaining('Cobrar \$'));
+    await tester.tap(find.text('Ir a cobrar'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     // La barra de abajo queda fija: el botón de cobrar sigue a la vista.
@@ -897,7 +899,7 @@ void main() {
     await _tamano(tester, const Size(2560, 1410));
     await _capturar(tester, 'venta-maximizada');
     await _tamano(tester, VentanaEscritorio.minimo);
-    expect(find.textContaining('Cobrar \$').hitTestable(), findsOneWidget);
+    expect(find.text('Ir a cobrar').hitTestable(), findsOneWidget);
     await _tamano(tester, const Size(2560, 1410));
     final editable = tester.state<EditableTextState>(find.byType(EditableText));
     expect(editable.widget.controller.text, 'Agua');

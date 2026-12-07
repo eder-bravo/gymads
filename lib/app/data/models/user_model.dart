@@ -58,7 +58,10 @@ class UserModel {
     if (expDate != null) {
       final now = DateTime.now();
       final difference = expDate.difference(now);
-      daysLeft = difference.inHours > 0 ? (difference.inHours / 24).ceil() : 0;
+      if (difference > Duration.zero) {
+        daysLeft =
+            (difference.inMicroseconds / Duration.microsecondsPerDay).ceil();
+      }
     }
 
     return UserModel(

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:gymads/app/core/utils/app_logger.dart';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as path;
@@ -9,6 +10,8 @@ import 'package:path/path.dart' as path;
 /// Servicio para comprimir y optimizar imágenes
 /// Usa JPEG optimizado que es más ligero y compatible que PNG
 class ImageCompressionService {
+  static const _canalIos = MethodChannel('gymone/fotos');
+
   /// Tamaño máximo para las imágenes de perfil (ancho/alto máximo)
   static const int maxImageSize = 800;
   
@@ -17,6 +20,24 @@ class ImageCompressionService {
   
   /// Calidad para thumbnails
   static const int thumbnailQuality = 80;
+
+  /// Prepara una captura para Storage. En iOS, Image I/O lee directamente los
+  /// formatos de la cámara y normaliza su orientación al generar el JPEG.
+  static Future<Uint8List> prepararFotoDeCliente(File captura) async {
+    if (!Platform.isIOS) {
+      return compute(_comprimirFoto, await captura.readAsBytes());
+    }
+
+    final jpeg = await _canalIos.invokeMethod<Uint8List>('preparar', {
+      'ruta': captura.path,
+      'ladoMaximo': maxImageSize,
+      'calidad': jpegQuality / 100,
+    });
+    if (jpeg == null || jpeg.isEmpty) {
+      throw const FormatException('No se pudo generar el JPEG de la captura');
+    }
+    return jpeg;
+  }
 
   /// Convierte una imagen a formato JPEG optimizado con compresión
   /// 
@@ -199,3 +220,5 @@ class ImageCompressionService {
   }
 }
 
+Future<Uint8List> _comprimirFoto(Uint8List bytes) =>
+    ImageCompressionService.compressBytes(imageBytes: bytes);

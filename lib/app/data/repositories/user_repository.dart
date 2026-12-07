@@ -229,19 +229,14 @@ class UserRepository {
       throw const GuardadoFallido(
           'La foto ya no está disponible. Vuelve a tomarla.');
     }
-    String? url;
     try {
-      url = await _storageProvider
+      return await _storageProvider
           .uploadUserPhoto(foto)
           .timeout(limiteAlGuardar);
     } on TimeoutException {
-      url = null;
-    }
-    if (url == null) {
       throw const GuardadoFallido(
-          'No se pudo guardar la foto. Revisa tu conexión e intenta de nuevo.');
+          'La subida de la foto tardó demasiado. Revisa tu conexión e intenta de nuevo.');
     }
-    return url;
   }
 
   /// Conserva la captura para un reintento hasta que se confirme el guardado.

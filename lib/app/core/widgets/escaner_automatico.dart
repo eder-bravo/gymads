@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/theme/app_colors.dart';
 import '../../data/services/escaner_fisico_service.dart';
 import '../../data/services/welcome_tour_service.dart';
 import '../utils/app_logger.dart';
@@ -249,21 +250,28 @@ class AvisoEscanerAutomatico extends StatelessWidget {
   Widget build(BuildContext context) {
     final estado =
         context.dependOnInheritedWidgetOfExactType<_EstadoEscaner>()!;
+    final escritorio = PlataformaApp.escritorio;
+    final color = escritorio ? context.colores.textSecondary : null;
     return ValueListenableBuilder<String?>(
       valueListenable: estado.estado,
-      builder: (context, mensaje, _) => soloTrasLeer &&
-              (mensaje == null || mensaje == _mensajeInicial)
-          ? const SizedBox.shrink()
-          : Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: Row(children: [
-                const Icon(Icons.barcode_reader, size: 20),
-                const SizedBox(width: 8),
-                Expanded(
-                    child:
-                        Text(mensaje ?? 'Escanea un producto con tu lector')),
-              ]),
-            ),
+      builder: (context, mensaje, _) =>
+          soloTrasLeer && (mensaje == null || mensaje == _mensajeInicial)
+              ? const SizedBox.shrink()
+              : Padding(
+                  padding: escritorio
+                      ? const EdgeInsets.fromLTRB(20, 10, 20, 12)
+                      : const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  child: Row(children: [
+                    Icon(Icons.barcode_reader, size: 20, color: color),
+                    const SizedBox(width: 8),
+                    Expanded(
+                        child: Semantics(
+                      liveRegion: mensaje != null && mensaje != _mensajeInicial,
+                      child: Text(mensaje ?? _mensajeInicial,
+                          style: TextStyle(color: color)),
+                    )),
+                  ]),
+                ),
     );
   }
 }

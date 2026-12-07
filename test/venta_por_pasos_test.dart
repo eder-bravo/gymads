@@ -223,10 +223,16 @@ void main() {
 
   for (final claro in [false, true]) {
     testWidgets(
-        'escritorio ${claro ? 'claro' : 'oscuro'}: venta a la izquierda, '
-        'cobro a la derecha y acciones abajo', (tester) async {
+        'escritorio ${claro ? 'claro' : 'oscuro'}: productos a la izquierda y '
+        'total y acción juntos en la venta', (tester) async {
       await mostrar(tester, const Size(1280, 800), claro: claro);
-      expect(find.text('Escanea o elige un producto'), findsOneWidget);
+      expect(find.text('Aún no hay productos'), findsOneWidget);
+      expect(find.text('Ir a cobrar'), findsNothing);
+      expect(tester.getRect(find.byType(TextField)).right,
+          lessThan(tester.getRect(find.text('Venta actual')).left));
+      await tester.enterText(find.byType(TextField), '001');
+      await tester.pumpAndSettle();
+      expect(find.byType(FichaProducto), findsOneWidget);
       await tester.tap(find.text('Barra de proteína'));
       await tester.tap(find.text('Barra de proteína'));
       await tester.pumpAndSettle();
@@ -238,15 +244,24 @@ void main() {
               of: find.byType(ListaCarrito),
               matching: find.byTooltip('Uno menos')),
           findsOneWidget);
-      expect(tester.getRect(find.byType(ListaCarrito)).right,
-          lessThan(tester.getRect(find.byType(FichaProducto).first).left));
+      expect(tester.getRect(find.byType(FichaProducto).first).right,
+          lessThan(tester.getRect(find.byType(ListaCarrito)).left));
+      final irACobrar = find.widgetWithText(FilledButton, 'Ir a cobrar');
+      expect(tester.getRect(irACobrar).left,
+          lessThanOrEqualTo(tester.getRect(find.text('Total')).left));
 
-      await tester.tap(find.text('Cobrar \$80.00'));
+      await tester.tap(irACobrar);
       await tester.pumpAndSettle();
       expect(find.text('¿Cómo paga?'), findsOneWidget);
       // Mientras se cobra, la venta se lee pero no se cambia.
       expect(find.byTooltip('Uno menos'), findsNothing);
       expect(find.text('Escribe con cuánto paga'), findsOneWidget);
+      await tester.tap(find.text('Regresar a la venta'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(TextField, '001'), findsOneWidget);
+      expect(find.byType(FichaProducto), findsOneWidget);
+      await tester.tap(irACobrar);
+      await tester.pumpAndSettle();
       // El aviso va junto al botón: al cambiar de forma de pago (y con ello
       // el aviso) la venta no brinca.
       final total = tester.getRect(find.text('Total'));
@@ -287,6 +302,8 @@ void main() {
     await tester.tap(find.text('Vaciar'));
     await tester.pumpAndSettle();
     expect(venta.cartItems, isEmpty);
+    expect(find.text('Aún no hay productos'), findsOneWidget);
+    expect(find.text('Ir a cobrar'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   test('montos rápidos: exacto y los billetes que siguen', () async {

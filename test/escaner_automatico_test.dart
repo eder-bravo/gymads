@@ -309,7 +309,7 @@ void main() {
     await tester.pumpAndSettle();
     await _leer(tester, '001234567890');
     await tester.pumpAndSettle();
-    await tester.tap(find.textContaining('Cobrar \$'));
+    await tester.tap(find.text('Ir a cobrar'));
     await tester.pumpAndSettle();
     expect(find.text('¿Cómo paga?'), findsOneWidget);
     await _leer(tester, '001234567890');

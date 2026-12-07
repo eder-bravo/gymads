@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:gymads/app/core/utils/plataforma_app.dart';
@@ -10,6 +12,7 @@ import '../../../core/widgets/cabecera_con_lista.dart';
 import '../../../core/widgets/escaner_automatico.dart';
 import '../../../core/widgets/refrescable.dart';
 import '../../../core/widgets/tour_step.dart';
+import '../../../data/models/product_model.dart';
 import '../../../global_widgets/app_header.dart';
 import '../controllers/point_of_sale_controller.dart';
 import '../widgets/cobro.dart';
@@ -17,59 +20,59 @@ import '../widgets/ficha_producto.dart';
 import '../widgets/lista_carrito.dart';
 import '../widgets/resumen_totales.dart';
 
-/// El mostrador de escritorio y tableta, como el autocobro del súper: la
-/// venta (el ticket) a la izquierda, a la derecha lo que toca hacer ahora
-/// (elegir productos, cómo paga, ¡Listo!) y abajo, a todo lo ancho, las
-/// acciones de ese momento.
-///
-/// Cada acción vive en un solo lugar: los productos de la derecha
-/// agregan; la venta solo resta o quita.
+/// El mostrador conserva a la vista la venta mientras se eligen los
+/// productos y se cobra. En escritorio, el catálogo se lee primero.
 class MostradorView extends GetView<PointOfSaleController> {
   const MostradorView({super.key});
 
   @override
   Widget build(BuildContext context) {
     final c = context.colores;
+    final escritorio = PlataformaApp.escritorio;
     return LayoutBuilder(builder: (context, limites) {
-      // La venta ocupa un tercio, entre 300 y 420: de pie, en la tableta,
-      // le deja a los productos dos columnas.
-      final anchoVenta = (limites.maxWidth * 0.36).clamp(300.0, 420.0);
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            // Ya cobrada, la venta quedó vacía: el ¡Listo! ocupa todo el
-            // ancho, sin el ticket de al lado.
-            child: Obx(() => Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (controller.etapa != EtapaVenta.listo) ...[
-                      SizedBox(
-                        width: anchoVenta,
-                        child: TourStep(
-                          tourKey: controller.keyCarrito,
-                          title: 'Tu venta',
-                          description: 'Lo que llevas, con sus cantidades y '
-                              'el total. Abajo cobras.',
-                          isLastStep: true,
-                          child: const _PanelVenta(),
-                        ),
-                      ),
-                      VerticalDivider(
-                          width: 1, thickness: 1, color: c.divisor),
-                    ],
-                    // Con llave: al volver el ticket, los productos siguen
-                    // montados y el buscador conserva lo escrito.
-                    const Expanded(
-                      key: ValueKey('escenario'),
-                      child: _Escenario(),
-                    ),
-                  ],
-                )),
+      final anchoVenta = escritorio
+          ? (limites.maxWidth * 0.30).clamp(276.0, 360.0)
+          : (limites.maxWidth * 0.36).clamp(300.0, 420.0);
+      return Obx(() {
+        final etapa = controller.etapa;
+        final panelVenta = [
+          SizedBox(
+            key: const ValueKey('venta'),
+            width: anchoVenta,
+            child: TourStep(
+              tourKey: controller.keyCarrito,
+              title: 'Tu venta',
+              description:
+                  'Revisa las cantidades y el total. Abajo puedes ir a cobrar.',
+              isLastStep: true,
+              child: const _PanelVenta(),
+            ),
           ),
-          const _BarraDeAcciones(),
-        ],
-      );
+          VerticalDivider(width: 1, thickness: 1, color: c.divisor),
+        ];
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (!escritorio && etapa != EtapaVenta.listo) ...panelVenta,
+                  // Al volver el ticket, el buscador conserva lo escrito.
+                  const Expanded(
+                    key: ValueKey('escenario'),
+                    child: _Escenario(),
+                  ),
+                  if (escritorio && etapa != EtapaVenta.listo)
+                    ...panelVenta.reversed,
+                ],
+              ),
+            ),
+            if (!escritorio || etapa != EtapaVenta.productos)
+              const _BarraDeAcciones(),
+          ],
+        );
+      });
     });
   }
 }
@@ -87,37 +90,58 @@ class _PanelVenta extends GetView<PointOfSaleController> {
         final etapa = controller.etapa;
         final items = controller.cartItems.toList();
         final cobrando = etapa == EtapaVenta.cobro;
+        final escritorio = PlataformaApp.escritorio;
         final efectivo = controller.selectedPaymentMethod == 'efectivo';
         final recibido = controller.receivedAmount;
         final encabezado = [
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 10),
-            child: Text(
-              'Venta actual',
-              style: TextStyle(
-                color: c.textPrimary,
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
+            child: Semantics(
+              header: true,
+              child: Text(
+                'Venta actual',
+                style: TextStyle(
+                  color: c.textPrimary,
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ),
           Divider(height: 1, color: c.divisor),
         ];
-        final vacia = Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.shopping_basket_outlined, size: 48, color: c.textHint),
-              const SizedBox(height: 12),
-              Text(
-                'Escanea o elige productos para comenzar',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: c.textSecondary, fontSize: 15),
-              ),
-            ],
-          ),
-        );
+        final vacia = escritorio
+            ? Padding(
+                padding: const EdgeInsets.all(20),
+                child: Row(
+                  children: [
+                    Icon(Icons.shopping_basket_outlined,
+                        size: 22, color: c.textSecondary),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text('Aún no hay productos',
+                          style:
+                              TextStyle(color: c.textSecondary, fontSize: 16)),
+                    ),
+                  ],
+                ),
+              )
+            : Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.shopping_basket_outlined,
+                        size: 48, color: c.textHint),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Escanea o elige productos para comenzar',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: c.textSecondary, fontSize: 15),
+                    ),
+                  ],
+                ),
+              );
         final lista = Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: ListaCarrito(
@@ -139,32 +163,87 @@ class _PanelVenta extends GetView<PointOfSaleController> {
                   color: c.containerBackground,
                   border: Border(top: BorderSide(color: c.divisor)),
                 ),
-                child: ResumenTotales(
-                  unidades: controller.totalUnidades,
-                  subtotal: controller.totalAmount,
-                  descuento: controller.discountAmount,
-                  total: controller.finalAmount,
-                  recibido:
-                      cobrando && efectivo && recibido > 0 ? recibido : null,
-                  cambio: cobrando && efectivo && controller.changeAmount >= 0
-                      ? controller.changeAmount
-                      : null,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ResumenTotales(
+                      unidades: controller.totalUnidades,
+                      subtotal: controller.totalAmount,
+                      descuento: controller.discountAmount,
+                      total: controller.finalAmount,
+                      recibido: cobrando && efectivo && recibido > 0
+                          ? recibido
+                          : null,
+                      cambio:
+                          cobrando && efectivo && controller.changeAmount >= 0
+                              ? controller.changeAmount
+                              : null,
+                    ),
+                    if (escritorio && !cobrando) ...[
+                      const SizedBox(height: 16),
+                      FilledButton.icon(
+                        onPressed: controller.bloqueaEdicion
+                            ? null
+                            : controller.irACobrar,
+                        icon: const Icon(Icons.arrow_forward),
+                        label: const Text('Ir a cobrar'),
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size.fromHeight(52),
+                          visualDensity: VisualDensity.standard,
+                          textStyle:
+                              Theme.of(context).textTheme.labelLarge?.copyWith(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 12),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      TextButton(
+                        onPressed: () => _vaciarVenta(controller),
+                        style: TextButton.styleFrom(
+                          foregroundColor: c.textSecondary,
+                          minimumSize: const Size(0, 48),
+                        ),
+                        child: const Text('Vaciar venta'),
+                      ),
+                    ],
+                  ],
                 ),
               );
         return LayoutBuilder(builder: (context, limites) {
           final escala = MediaQuery.textScalerOf(context).scale(14) / 14;
-          // Con letra grande en una ventana baja, las cuentas fijas abajo
-          // no dejaban lugar a la lista: todo el panel se desplaza junto.
           if (limites.maxHeight < 400 * escala) {
-            return SingleChildScrollView(
+            final cuentasFijas = escritorio && !cobrando && cuentas != null;
+            final contenido = SingleChildScrollView(
+              primary: false,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   ...encabezado,
                   if (items.isEmpty) vacia else lista,
-                  if (cuentas != null) cuentas,
+                  if (cuentas != null && !cuentasFijas) cuentas,
                 ],
               ),
+            );
+            if (!cuentasFijas) return contenido;
+            // En una ventana baja, deja espacio para desplazar los productos
+            // y conserva el total junto al botón para ir a cobrar.
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: contenido),
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: math.max(0, limites.maxHeight - 72),
+                  ),
+                  child: SingleChildScrollView(primary: false, child: cuentas),
+                ),
+              ],
             );
           }
           return Column(
@@ -172,9 +251,10 @@ class _PanelVenta extends GetView<PointOfSaleController> {
             children: [
               ...encabezado,
               Expanded(
-                child: items.isEmpty
+                child: items.isEmpty && !escritorio
                     ? CentradoDesplazable(child: vacia)
-                    : SingleChildScrollView(child: lista),
+                    : SingleChildScrollView(
+                        child: items.isEmpty ? vacia : lista),
               ),
               if (cuentas != null) cuentas,
             ],
@@ -185,7 +265,7 @@ class _PanelVenta extends GetView<PointOfSaleController> {
   }
 }
 
-/// Lo de la derecha: cambia según el momento de la venta. Los productos
+/// El área principal cambia según el momento de la venta. Los productos
 /// solo se esconden al cobrar (no se desmontan): el buscador conserva lo
 /// escrito al regresar.
 class _Escenario extends GetView<PointOfSaleController> {
@@ -202,7 +282,10 @@ class _Escenario extends GetView<PointOfSaleController> {
             offstage: etapa != EtapaVenta.productos,
             child: TickerMode(
               enabled: etapa == EtapaVenta.productos,
-              child: const _Productos(),
+              child: ExcludeFocus(
+                excluding: etapa != EtapaVenta.productos,
+                child: const _Productos(),
+              ),
             ),
           ),
           if (etapa == EtapaVenta.cobro) const _Cobro(),
@@ -244,35 +327,40 @@ class _Productos extends GetView<PointOfSaleController> {
   @override
   Widget build(BuildContext context) {
     final c = context.colores;
+    final escritorio = PlataformaApp.escritorio;
     return CabeceraConLista(
       cabecera: [
-        const _Titulo('Escanea o elige un producto'),
-        if (PlataformaApp.escritorio)
-          TourStep(
-            tourKey: controller.keyEscanear,
-            isFirstStep: true,
-            title: 'Escanear productos',
-            description:
-                'Usa tu lector: cada lectura agrega una unidad a la venta.',
-            child: const AvisoEscanerAutomatico(),
-          )
-        // En la tableta el paso del recorrido es el de la cámara.
-        else if (PlataformaApp.lectorDeTeclado)
-          const AvisoEscanerAutomatico(soloTrasLeer: true),
+        if (!escritorio) ...[
+          const _Titulo('Escanea o elige un producto'),
+          // En la tableta el paso del recorrido es el de la cámara.
+          if (PlataformaApp.lectorDeTeclado)
+            const AvisoEscanerAutomatico(soloTrasLeer: true),
+        ],
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          padding: escritorio
+              ? const EdgeInsets.fromLTRB(20, 12, 20, 0)
+              : const EdgeInsets.fromLTRB(16, 12, 16, 12),
           child: TourStep(
             tourKey: controller.keyBuscar,
+            isFirstStep: escritorio,
             title: 'Buscador',
             description: 'Busca por nombre o código.',
             child: BusquedaConEscaner(
               child: AppSearchField(
-                hintText: 'Buscar productos...',
-                onChanged: controller.searchProducts,
-              ),
+                  hintText: escritorio ? null : 'Buscar productos...',
+                  labelText: escritorio ? 'Buscar por nombre o código' : null,
+                  onChanged: controller.searchProducts),
             ),
           ),
         ),
+        if (escritorio)
+          TourStep(
+            tourKey: controller.keyEscanear,
+            title: 'Escanear productos',
+            description:
+                'Usa tu lector: cada lectura agrega una unidad a la venta.',
+            child: const AvisoEscanerAutomatico(),
+          ),
       ],
       lista: TourStep(
         tourKey: controller.keyProductos,
@@ -295,36 +383,60 @@ class _Productos extends GetView<PointOfSaleController> {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.inventory_2_outlined,
-                      size: 64, color: c.textSecondary),
-                  const SizedBox(height: 16),
-                  Text('No hay productos disponibles',
-                      style: TextStyle(color: c.textSecondary)),
+                  if (!escritorio) ...[
+                    Icon(Icons.inventory_2_outlined,
+                        size: 64, color: c.textSecondary),
+                    const SizedBox(height: 16),
+                  ],
+                  Text(
+                    escritorio && controller.availableProducts.isNotEmpty
+                        ? 'No encontramos productos con esa búsqueda'
+                        : 'No hay productos disponibles',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: c.textSecondary),
+                  ),
                 ],
               ),
             );
           }
-          final escala = MediaQuery.textScalerOf(context).scale(14) / 14;
+          final escala = (MediaQuery.textScalerOf(context).scale(16) / 16)
+              .clamp(1.0, double.infinity);
           return Refrescable(
             onRefresh: controller.refrescar,
-            child: GridView.builder(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-              gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: 200,
-                crossAxisSpacing: 12,
-                mainAxisSpacing: 12,
-                mainAxisExtent: 196 * escala.clamp(1, double.infinity),
-              ),
-              itemCount: productos.length,
-              itemBuilder: (context, i) => _ficha(productos[i]),
-            ),
+            child: LayoutBuilder(builder: (context, limites) {
+              const espacio = 12.0;
+              final anchoFicha = 176 + 64 * (escala - 1);
+              final columnas = math.max(
+                  1,
+                  ((limites.maxWidth - 40 + espacio) / (anchoFicha + espacio))
+                      .floor());
+              return GridView.builder(
+                padding: EdgeInsets.fromLTRB(
+                    escritorio ? 20 : 16, 0, escritorio ? 20 : 16, 16),
+                gridDelegate: escritorio
+                    ? SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: columnas,
+                        crossAxisSpacing: espacio,
+                        mainAxisSpacing: espacio,
+                        mainAxisExtent: 196 * escala,
+                      )
+                    : SliverGridDelegateWithMaxCrossAxisExtent(
+                        maxCrossAxisExtent: 200,
+                        crossAxisSpacing: espacio,
+                        mainAxisSpacing: espacio,
+                        mainAxisExtent: 196 * escala,
+                      ),
+                itemCount: productos.length,
+                itemBuilder: (context, i) => _ficha(productos[i]),
+              );
+            }),
           );
         }),
       ),
     );
   }
 
-  Widget _ficha(product) => Obx(() => FichaProducto(
+  Widget _ficha(Product product) => Obx(() => FichaProducto(
         producto: product,
         cantidad: controller.cartItems
                 .firstWhereOrNull((i) => i.productId == product.id)
@@ -424,7 +536,7 @@ class _BarraDeAcciones extends GetView<PointOfSaleController> {
               case EtapaVenta.productos:
                 izquierda = [
                   TextButton.icon(
-                    onPressed: vacia ? null : () => _vaciar(context),
+                    onPressed: vacia ? null : () => _vaciarVenta(controller),
                     icon: const Icon(Icons.delete_outline),
                     label: const Text('Vaciar venta'),
                     style: TextButton.styleFrom(
@@ -548,24 +660,24 @@ class _BarraDeAcciones extends GetView<PointOfSaleController> {
       ),
     );
   }
+}
 
-  Future<void> _vaciar(BuildContext context) async {
-    final unidades = controller.totalUnidades;
-    final confirmado = await Get.dialog<bool>(AlertDialog(
-      title: const Text('Vaciar venta'),
-      content: Text(unidades == 1
-          ? '¿Quitar el producto de la venta?'
-          : '¿Quitar los $unidades productos de la venta?'),
-      actions: [
-        BotonCancelar(onPressed: () => Get.back(result: false)),
-        BotonGuardar(
-          texto: 'Vaciar',
-          compacto: true,
-          color: AppColors.error,
-          onPressed: () => Get.back(result: true),
-        ),
-      ],
-    ));
-    if (confirmado == true) controller.clearCart();
-  }
+Future<void> _vaciarVenta(PointOfSaleController controller) async {
+  final unidades = controller.totalUnidades;
+  final confirmado = await Get.dialog<bool>(AlertDialog(
+    title: const Text('Vaciar venta'),
+    content: Text(unidades == 1
+        ? '¿Quitar el producto de la venta?'
+        : '¿Quitar los $unidades productos de la venta?'),
+    actions: [
+      BotonCancelar(onPressed: () => Get.back(result: false)),
+      BotonGuardar(
+        texto: 'Vaciar',
+        compacto: true,
+        color: AppColors.error,
+        onPressed: () => Get.back(result: true),
+      ),
+    ],
+  ));
+  if (confirmado == true) controller.clearCart();
 }

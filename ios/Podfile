@@ -25,10 +25,6 @@ def flutter_root
 end
 
 require File.expand_path(File.join('packages', 'flutter_tools', 'bin', 'podhelper'), flutter_root)
-require File.expand_path(
-  '.symlinks/plugins/google_mlkit_commons/ios/scripts/apple_silicon_simulator',
-  __dir__,
-)
 
 flutter_ios_podfile_setup
 
@@ -70,5 +66,10 @@ post_install do |installer|
   # Google ML Kit does not yet ship an arm64 simulator slice. This helper
   # relabels its arm64 binary for the active platform on every build, which is
   # required by iOS 26+ simulators on Apple Silicon.
+  # Load it after Flutter has created the plugin symlinks.
+  require File.expand_path(
+    '.symlinks/plugins/google_mlkit_commons/ios/scripts/apple_silicon_simulator',
+    __dir__,
+  )
   mlkit_apple_silicon_simulator_patch(installer)
 end

@@ -21,7 +21,7 @@ import 'package:gymads/app/core/widgets/espera_global.dart';
 import 'package:gymads/app/core/widgets/formulario.dart';
 import 'package:gymads/app/core/utils/plataforma_app.dart';
 
-/// En qué va la venta en escritorio y tableta: el panel de la derecha
+/// En qué va la venta en escritorio y tableta: el panel principal
 /// cambia según esto (como el autocobro del súper). En el teléfono cada
 /// momento es su propia pantalla.
 enum EtapaVenta { productos, cobro, listo }
@@ -277,8 +277,17 @@ class PointOfSaleController extends GetxController
   String get tourId => AppTours.puntoDeVenta;
 
   @override
-  List<GlobalKey> get tourSteps =>
-      [keyEscanear, keyBuscar, keyProductos, keyCarrito];
+  List<GlobalKey> get tourSteps => [
+        if (PlataformaApp.escritorio) ...[
+          keyBuscar,
+          keyEscanear
+        ] else ...[
+          keyEscanear,
+          keyBuscar
+        ],
+        keyProductos,
+        keyCarrito,
+      ];
 
   @override
   void onInit() {

@@ -73,14 +73,16 @@ class GymAppBar extends StatelessWidget implements PreferredSizeWidget {
 ///
 /// Mismos colores y forma en todas las vistas que tengan buscador.
 class AppSearchField extends StatelessWidget {
-  final String hintText;
+  final String? hintText;
+  final String? labelText;
   final ValueChanged<String>? onChanged;
   final TextEditingController? controller;
   final TextInputType? keyboardType;
 
   const AppSearchField({
     super.key,
-    required this.hintText,
+    this.hintText,
+    this.labelText,
     this.onChanged,
     this.controller,
     this.keyboardType,
@@ -96,6 +98,7 @@ class AppSearchField extends StatelessWidget {
       style: TextStyle(color: c.textPrimary),
       decoration: InputDecoration(
         hintText: hintText,
+        labelText: labelText,
         prefixIcon: const Icon(Icons.search),
         // Relleno, borde y foco como todos los campos (tema); solo más
         // redondeado, porque es un buscador.
